@@ -22,14 +22,10 @@ jobs:
         run: swift test
 
       - name: Install XcodeGen
-        run: |
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            curl -sL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o /tmp/xcodegen.zip
-            unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen
-            sudo cp /tmp/xcodegen/xcodegen/bin/xcodegen /usr/local/bin/xcodegen
-            sudo cp -R /tmp/xcodegen/xcodegen/share /usr/local/share/xcodegen || true
-            xcodegen --version
-          fi
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install xcodegen
 
       - name: Generate Xcode Project
         run: xcodegen generate
