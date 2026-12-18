@@ -210,6 +210,20 @@ public final class TencentDocsClient {
         range: String,
         config: TencentDocsConfig
     ) async throws -> [[String]] {
+        try await fetchSheetRangeWithFormat(
+            fileId: fileId,
+            sheetId: sheetId,
+            range: range,
+            config: config
+        ).rows
+    }
+
+    private func fetchSheetRangeWithFormat(
+        fileId: String,
+        sheetId: String,
+        range: String,
+        config: TencentDocsConfig
+    ) async throws -> (rows: [[String]], sampleTextFormat: [String: Any]?) {
         let encodedFileId = fileId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileId
         let encodedSheetId = sheetId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sheetId
         let encodedRange = range.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? range
@@ -230,15 +244,28 @@ public final class TencentDocsClient {
         }
 
         guard let rowsArray = gridData?["rows"] as? [[String: Any]] else {
-            return []
+            return ([], nil)
         }
 
-        return rowsArray.map { rowObj in
+        var sampleTextFormat: [String: Any]? = nil
+        if rowsArray.count > 1, let secondRowValues = rowsArray[1]["values"] as? [[String: Any]] {
+            for cellObj in secondRowValues {
+                if let cf = cellObj["cellFormat"] as? [String: Any],
+                   let tf = cf["textFormat"] as? [String: Any],
+                   (tf["font"] != nil || tf["fontSize"] != nil) {
+                    sampleTextFormat = tf
+                    break
+                }
+            }
+        }
+
+        let rows = rowsArray.map { rowObj in
             let values = rowObj["values"] as? [[String: Any]] ?? []
             return values.map { cellObj in
                 extractCellText(cellObj)
             }
         }
+        return (rows, sampleTextFormat)
     }
 
     // MARK: - 4. 自动追加写入一条新订单到目标月份工作表
@@ -258,14 +285,16 @@ public final class TencentDocsClient {
             throw TencentDocsError.sheetNotFound(draft.targetSheetName)
         }
 
-        // 读取该工作表已有数据，定位最后一行有业务内容的行
+        // 读取该工作表已有数据，定位最后一行有业务内容的行，同时提取已有数据行的字体样式
         let scanMaxRow = max(100, min(targetSheet.rowCount + 20, 500))
-        let existingRows = try await fetchSheetRange(
+        let scanResult = try await fetchSheetRangeWithFormat(
             fileId: fileId,
             sheetId: targetSheet.sheetId,
             range: "A1:L\(scanMaxRow)",
             config: config
         )
+        let existingRows = scanResult.rows
+        let inheritedTextFormat = scanResult.sampleTextFormat
 
         var lastUsedRowIndex = 0 // 0-based，第 0 行为表头
         var dataRowCount = 0
@@ -282,13 +311,34 @@ public final class TencentDocsClient {
         let nextSerial = "\(dataRowCount + 1)"
         let cells = draft.toRowCells(serialNo: nextSerial)
 
+        // 统一字体样式：优先沿用该表已有数据行的字体和字号，默认 11 号微软雅黑（避免 API 默认小号宋体）
+        var textFormat: [String: Any] = [
+            "font": "Microsoft YaHei",
+            "fontSize": 11
+        ]
+        if let inherited = inheritedTextFormat {
+            if let f = inherited["font"] as? String, !f.isEmpty {
+                textFormat["font"] = f
+            }
+            if let sz = inherited["fontSize"] as? Int, sz > 0 {
+                textFormat["fontSize"] = sz
+            }
+        }
+        let cellFormat: [String: Any] = ["textFormat": textFormat]
+
         // 构造 updateRangeRequest
         let cellPayloads: [[String: Any]] = cells.enumerated().map { colIdx, text in
-            // G(6)/H(7)/I(8) 金额列如果是数字，以 number 类型写入方便表格公式求和
-            if (colIdx == 6 || colIdx == 7 || colIdx == 8), let num = Double(text) {
-                return ["cellValue": ["number": num]]
+            // A(0) 序号列、G(6)/H(7)/I(8) 金额列若是数字，以 number 类型写入
+            if (colIdx == 0 || colIdx == 6 || colIdx == 7 || colIdx == 8), let num = Double(text) {
+                return [
+                    "cellValue": ["number": num],
+                    "cellFormat": cellFormat
+                ]
             }
-            return ["cellValue": ["text": text]]
+            return [
+                "cellValue": ["text": text],
+                "cellFormat": cellFormat
+            ]
         }
 
         let requestBody: [String: Any] = [

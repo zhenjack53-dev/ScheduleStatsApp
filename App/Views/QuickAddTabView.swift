@@ -5,12 +5,28 @@ struct QuickAddTabView: View {
     @EnvironmentObject var store: ScheduleStore
     let onOpenCloudSettings: () -> Void
 
+    private enum Field: Int, CaseIterable, Hashable {
+        case rawInput
+        case customerName
+        case contact
+        case appointmentDay
+        case appointmentTime
+        case deposit
+        case balance
+        case total
+        case photographer
+        case makeupArtist
+        case preRemark
+        case postRemark
+    }
+
+    @FocusState private var focusedField: Field?
     @State private var rawInput: String = ""
     @State private var draft = ParsedBookingDraft()
     @State private var depositText: String = ""
     @State private var balanceText: String = ""
     @State private var totalText: String = ""
-    @State private var hasParsedOnce: Bool = false
+    @State private var isApplyingParse: Bool = false
 
     private var sheetOptions: [String] {
         let existing = store.workbook?.sheetNames ?? []
@@ -19,142 +35,61 @@ struct QuickAddTabView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                // 1. 腾讯文档连接状态横幅
-                Section {
-                    HStack(spacing: 10) {
-                        Image(systemName: store.tencentConfig.isConfigured ? "icloud.fill" : "icloud.slash")
-                            .foregroundColor(store.tencentConfig.isConfigured ? .blue : .orange)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(store.tencentConfig.isConfigured ? "已绑定腾讯文档：\(store.tencentConfig.displayTitle)" : "尚未绑定腾讯文档")
-                                .font(.subheadline.weight(.semibold))
-                            Text(store.tencentConfig.isConfigured ? "提交后将自动写入对应月份工作表的下一空行" : "点击右侧配置凭证与表格链接，或先本地试用")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                        Spacer()
-                        Button("设置", action: onOpenCloudSettings)
-                            .font(.caption.weight(.semibold))
-                            .buttonStyle(.bordered)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 16) {
+                        // 1. 腾讯文档连接状态卡片
+                        cloudStatusCard
+
+                        // 2. 模糊自然语言输入卡片
+                        fuzzyInputCard
+
+                        // 3. 识别结果与微调卡片
+                        fieldsCard
+
+                        // 4. 提交写入按钮区
+                        submitButtons
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                    .padding(.bottom, 32)
                 }
-
-                // 2. 模糊自然语言输入区
-                Section {
-                    TextEditor(text: $rawInput)
-                        .frame(minHeight: 88)
-                        .font(.body)
-                        .onChange(of: rawInput) { newValue in
-                            parseNow(newValue)
-                        }
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            exampleChip("x先生 1/2 12:00 定金100 尾款299")
-                            exampleChip("林小姐 3月15日 下午2点半 婚纱套系 定金2000 尾款3999 摄影阿哲 化妆小美")
-                            exampleChip("周女士 5.20 9:30 定500 总1999 13800138001 大川 琪琪 外景")
-                        }
-                        .padding(.vertical, 2)
-                    }
-                } header: {
-                    HStack {
-                        Text("模糊输入（实时自动识别）")
-                        Spacer()
-                        if !rawInput.isEmpty {
-                            Button("清空") {
-                                rawInput = ""
-                                resetDraft()
-                            }
-                            .font(.caption)
+                .background(Color(.systemGroupedBackground))
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: focusedField) { newField in
+                    guard let field = newField else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                        withAnimation(.easeOut(duration: 0.22)) {
+                            proxy.scrollTo(field, anchor: .center)
                         }
                     }
-                } footer: {
-                    Text("直接打一句话即可：支持日期（1/2、3月15日）、时间（12:00、下午2点半）、金额（定金/尾款/总额，自动算总额）、手机号、摄影师/化妆师及备注。")
-                }
-
-                // 3. 实时解析结果预览 & 可微调表单
-                Section("识别结果（可点击微调）") {
-                    Picker("写入月份工作表", selection: $draft.targetSheetName) {
-                        ForEach(sheetOptions, id: \.self) { sheet in
-                            Text(sheet).tag(sheet)
-                        }
-                    }
-
-                    labeledField("客人姓名", text: $draft.customerName, placeholder: "如 x先生")
-                    labeledField("联系方式", text: $draft.contact, placeholder: "手机号或微信号")
-                    labeledField("预约日期（日）", text: $draft.appointmentDay, placeholder: "如 2日")
-                    labeledField("预约时间", text: $draft.appointmentTime, placeholder: "如 12:00")
-                    labeledField("定金 (¥)", text: $depositText, placeholder: "0", keyboard: .decimalPad)
-                    labeledField("尾款 (¥)", text: $balanceText, placeholder: "0", keyboard: .decimalPad)
-                    labeledField("总额 (¥)", text: $totalText, placeholder: "自动=定金+尾款", keyboard: .decimalPad)
-                    labeledField("摄影师", text: $draft.photographer, placeholder: "如 阿哲")
-                    labeledField("化妆师", text: $draft.makeupArtist, placeholder: "如 小美")
-                    labeledField("备注（前）", text: $draft.preRemark, placeholder: "套餐/拍摄内容")
-                    labeledField("备注（后）", text: $draft.postRemark, placeholder: "补充说明")
-                }
-
-                // 4. 提交写入按钮
-                Section {
-                    if store.tencentConfig.isConfigured {
-                        Button {
-                            Task {
-                                let finalDraft = finalizedDraft()
-                                let ok = await store.submitBookingToTencentDocs(finalDraft)
-                                if ok {
-                                    rawInput = ""
-                                    resetDraft()
-                                }
-                            }
-                        } label: {
-                            HStack {
-                                Spacer()
-                                if store.isWritingCloud {
-                                    ProgressView()
-                                        .padding(.trailing, 6)
-                                    Text("正在写入腾讯文档...")
-                                } else {
-                                    Image(systemName: "icloud.and.arrow.up.fill")
-                                    Text("一键写入腾讯文档（\(draft.targetSheetName.isEmpty ? "1月" : draft.targetSheetName)）")
-                                        .fontWeight(.semibold)
-                                }
-                                Spacer()
-                            }
-                            .padding(.vertical, 6)
-                        }
-                        .disabled(store.isWritingCloud || !canSubmit)
-                    } else {
-                        Button {
-                            onOpenCloudSettings()
-                        } label: {
-                            HStack {
-                                Spacer()
-                                Image(systemName: "link.badge.plus")
-                                Text("先绑定腾讯文档账号与表格")
-                                    .fontWeight(.semibold)
-                                Spacer()
-                            }
-                            .padding(.vertical, 6)
-                        }
-                    }
-
-                    Button {
-                        let finalDraft = finalizedDraft()
-                        store.appendBookingLocally(finalDraft)
-                        rawInput = ""
-                        resetDraft()
-                    } label: {
-                        HStack {
-                            Spacer()
-                            Image(systemName: "square.and.arrow.down")
-                            Text("仅写入当前本地账本预览")
-                            Spacer()
-                        }
-                    }
-                    .disabled(!canSubmit)
                 }
             }
             .navigationTitle("模糊快录")
-            .keyboardDismissible()
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Button {
+                        moveFocus(by: -1)
+                    } label: {
+                        Image(systemName: "chevron.up")
+                    }
+                    .disabled(focusedField == nil || focusedField == Field.allCases.first)
+
+                    Button {
+                        moveFocus(by: 1)
+                    } label: {
+                        Image(systemName: "chevron.down")
+                    }
+                    .disabled(focusedField == nil || focusedField == Field.allCases.last)
+
+                    Spacer()
+
+                    Button("完成") {
+                        focusedField = nil
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
             .onAppear {
                 if draft.targetSheetName.isEmpty {
                     draft.targetSheetName = sheetOptions.first ?? "1月"
@@ -163,6 +98,195 @@ struct QuickAddTabView: View {
         }
     }
 
+    // MARK: - Subviews
+
+    private var cloudStatusCard: some View {
+        HStack(spacing: 10) {
+            Image(systemName: store.tencentConfig.isConfigured ? "icloud.fill" : "icloud.slash")
+                .foregroundColor(store.tencentConfig.isConfigured ? .accentColor : .orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(store.tencentConfig.isConfigured ? "已绑定腾讯文档：\(store.tencentConfig.displayTitle)" : "尚未绑定腾讯文档")
+                    .font(.subheadline.weight(.semibold))
+                Text(store.tencentConfig.isConfigured ? "提交后将自动写入对应月份工作表的下一空行" : "点击右侧配置凭证与表格链接，或先本地试用")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+            Button("设置", action: onOpenCloudSettings)
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var fuzzyInputCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("模糊输入（实时自动识别）")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(.secondary)
+                Spacer()
+                if !rawInput.isEmpty {
+                    Button("清空") {
+                        rawInput = ""
+                        resetDraft()
+                    }
+                    .font(.caption)
+                }
+            }
+
+            TextField("例如：x先生 1/2 12:00 定金100 尾款299", text: $rawInput, axis: .vertical)
+                .lineLimit(3...5)
+                .focused($focusedField, equals: .rawInput)
+                .padding(10)
+                .background(Color(.tertiarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .onChange(of: rawInput) { newValue in
+                    parseNow(newValue)
+                }
+                .id(Field.rawInput)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    exampleChip("x先生 1/2 12:00 定金100 尾款299")
+                    exampleChip("林小姐 3月15日 下午2点半 婚纱套系 定金2000 尾款3999 摄影阿哲 化妆小美")
+                    exampleChip("周女士 5.20 9:30 定500 总1999 13800138001 大川 琪琪 外景")
+                }
+            }
+
+            Text("支持日期（1/2、3月15日）、时间（12:00、下午2点半）、定金/尾款/总额、手机号、摄影师/化妆师及备注。")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var fieldsCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("识别结果（可点击微调）")
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(.secondary)
+                .padding(.bottom, 10)
+
+            VStack(spacing: 0) {
+                HStack {
+                    Text("写入月份工作表")
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Picker("写入月份工作表", selection: $draft.targetSheetName) {
+                        ForEach(sheetOptions, id: \.self) { sheet in
+                            Text(sheet).tag(sheet)
+                        }
+                    }
+                    .labelsHidden()
+                }
+                .padding(.vertical, 10)
+
+                Divider()
+                fieldRow("客人姓名", text: $draft.customerName, placeholder: "如 x先生", field: .customerName)
+                Divider()
+                fieldRow("联系方式", text: $draft.contact, placeholder: "手机号或微信号", field: .contact)
+                Divider()
+                fieldRow("预约日期（日）", text: $draft.appointmentDay, placeholder: "如 2日", field: .appointmentDay)
+                Divider()
+                fieldRow("预约时间", text: $draft.appointmentTime, placeholder: "如 12:00", field: .appointmentTime)
+                Divider()
+                fieldRow("定金 (¥)", text: $depositText, placeholder: "0", field: .deposit, keyboard: .decimalPad)
+                    .onChange(of: depositText) { _ in recalculateTotalFromDepositAndBalance() }
+                Divider()
+                fieldRow("尾款 (¥)", text: $balanceText, placeholder: "0", field: .balance, keyboard: .decimalPad)
+                    .onChange(of: balanceText) { _ in recalculateTotalFromDepositAndBalance() }
+                Divider()
+                fieldRow("总额 (¥)", text: $totalText, placeholder: "输入定金和尾款自动计算", field: .total, keyboard: .decimalPad)
+                Divider()
+                fieldRow("摄影师", text: $draft.photographer, placeholder: "如 阿哲", field: .photographer)
+                Divider()
+                fieldRow("化妆师", text: $draft.makeupArtist, placeholder: "如 小美", field: .makeupArtist)
+                Divider()
+                fieldRow("备注（前）", text: $draft.preRemark, placeholder: "套餐/拍摄内容", field: .preRemark)
+                Divider()
+                fieldRow("备注（后）", text: $draft.postRemark, placeholder: "补充说明", field: .postRemark)
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var submitButtons: some View {
+        VStack(spacing: 10) {
+            if store.tencentConfig.isConfigured {
+                Button {
+                    focusedField = nil
+                    Task {
+                        let finalDraft = finalizedDraft()
+                        let ok = await store.submitBookingToTencentDocs(finalDraft)
+                        if ok {
+                            rawInput = ""
+                            resetDraft()
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Spacer()
+                        if store.isWritingCloud {
+                            ProgressView()
+                                .padding(.trailing, 6)
+                            Text("正在写入腾讯文档...")
+                        } else {
+                            Image(systemName: "icloud.and.arrow.up.fill")
+                            Text("一键写入腾讯文档（\(draft.targetSheetName.isEmpty ? "1月" : draft.targetSheetName)）")
+                                .fontWeight(.semibold)
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 14)
+                }
+                .buttonStyle(.borderedProminent)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .disabled(store.isWritingCloud || !canSubmit)
+            } else {
+                Button(action: onOpenCloudSettings) {
+                    HStack {
+                        Spacer()
+                        Image(systemName: "link.badge.plus")
+                        Text("先绑定腾讯文档账号与表格")
+                            .fontWeight(.semibold)
+                        Spacer()
+                    }
+                    .padding(.vertical, 14)
+                }
+                .buttonStyle(.borderedProminent)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
+            Button {
+                focusedField = nil
+                let finalDraft = finalizedDraft()
+                store.appendBookingLocally(finalDraft)
+                rawInput = ""
+                resetDraft()
+            } label: {
+                HStack {
+                    Spacer()
+                    Image(systemName: "square.and.arrow.down")
+                    Text("仅写入当前本地账本预览")
+                    Spacer()
+                }
+                .padding(.vertical, 12)
+            }
+            .buttonStyle(.bordered)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .disabled(!canSubmit)
+        }
+    }
+
+    // MARK: - Helpers
+
     private var canSubmit: Bool {
         !draft.customerName.trimmingCharacters(in: .whitespaces).isEmpty
             || !depositText.isEmpty
@@ -170,7 +294,32 @@ struct QuickAddTabView: View {
             || !totalText.isEmpty
     }
 
+    private func moveFocus(by delta: Int) {
+        let all = Field.allCases
+        guard let current = focusedField, let idx = all.firstIndex(of: current) else { return }
+        let nextIdx = idx + delta
+        if all.indices.contains(nextIdx) {
+            focusedField = all[nextIdx]
+        }
+    }
+
+    private func recalculateTotalFromDepositAndBalance() {
+        guard !isApplyingParse else { return }
+        let dStr = depositText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bStr = balanceText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let d = Double(dStr)
+        let b = Double(bStr)
+        if d != nil || b != nil {
+            let sum = (d ?? 0) + (b ?? 0)
+            totalText = formatOptionalNumber(sum)
+        } else {
+            totalText = ""
+        }
+    }
+
     private func parseNow(_ text: String) {
+        isApplyingParse = true
+        defer { isApplyingParse = false }
         let parsed = store.smartParser.parse(
             text,
             knownPhotographers: store.knownPhotographers,
@@ -180,8 +329,13 @@ struct QuickAddTabView: View {
         draft = parsed
         depositText = formatOptionalNumber(parsed.deposit)
         balanceText = formatOptionalNumber(parsed.balance)
-        totalText = formatOptionalNumber(parsed.totalAmount)
-        hasParsedOnce = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if let t = parsed.totalAmount {
+            totalText = formatOptionalNumber(t)
+        } else if parsed.deposit != nil || parsed.balance != nil {
+            totalText = formatOptionalNumber((parsed.deposit ?? 0) + (parsed.balance ?? 0))
+        } else {
+            totalText = ""
+        }
     }
 
     private func finalizedDraft() -> ParsedBookingDraft {
@@ -190,8 +344,8 @@ struct QuickAddTabView: View {
         result.balance = Double(balanceText.trimmingCharacters(in: .whitespaces))
         if let t = Double(totalText.trimmingCharacters(in: .whitespaces)) {
             result.totalAmount = t
-        } else if let d = result.deposit, let b = result.balance {
-            result.totalAmount = d + b
+        } else if result.deposit != nil || result.balance != nil {
+            result.totalAmount = (result.deposit ?? 0) + (result.balance ?? 0)
         } else {
             result.totalAmount = nil
         }
@@ -202,11 +356,12 @@ struct QuickAddTabView: View {
     }
 
     private func resetDraft() {
+        isApplyingParse = true
+        defer { isApplyingParse = false }
         draft = ParsedBookingDraft(targetSheetName: sheetOptions.first ?? "1月")
         depositText = ""
         balanceText = ""
         totalText = ""
-        hasParsedOnce = false
     }
 
     private func formatOptionalNumber(_ val: Double?) -> String {
@@ -234,19 +389,37 @@ struct QuickAddTabView: View {
         .buttonStyle(.plain)
     }
 
-    private func labeledField(
+    private func fieldRow(
         _ title: String,
         text: Binding<String>,
         placeholder: String,
+        field: Field,
         keyboard: UIKeyboardType = .default
     ) -> some View {
         HStack {
             Text(title)
+                .font(.subheadline)
                 .foregroundColor(.secondary)
-                .frame(width: 110, alignment: .leading)
+                .frame(width: 112, alignment: .leading)
             TextField(placeholder, text: text)
+                .font(.subheadline)
                 .keyboardType(keyboard)
                 .multilineTextAlignment(.trailing)
+                .focused($focusedField, equals: field)
+                .submitLabel(field == .postRemark ? .done : .next)
+                .onSubmit {
+                    if field == .postRemark {
+                        focusedField = nil
+                    } else {
+                        moveFocus(by: 1)
+                    }
+                }
         }
+        .padding(.vertical, 11)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            focusedField = field
+        }
+        .id(field)
     }
 }
