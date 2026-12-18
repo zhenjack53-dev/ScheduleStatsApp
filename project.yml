@@ -27,6 +27,7 @@ targets:
   ScheduleStats:
     type: application
     platform: iOS
+    scheme: {}
     sources:
       - path: App
         excludes:
