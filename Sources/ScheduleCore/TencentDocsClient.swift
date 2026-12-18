@@ -3,7 +3,9 @@ import Foundation
 /// 腾讯文档 OpenAPI v3 凭证与表格绑定配置
 public struct TencentDocsConfig: Codable, Equatable {
     public var clientId: String
+    public var clientSecret: String
     public var accessToken: String
+    public var refreshToken: String
     public var openId: String
     public var documentInput: String     // 可填分享链接 https://docs.qq.com/sheet/Dxxx 或 fileID
     public var resolvedFileId: String    // 转换后的正式 fileID，如 300000000$AAAAAAAAAAAA
@@ -11,18 +13,38 @@ public struct TencentDocsConfig: Codable, Equatable {
 
     public init(
         clientId: String = "",
+        clientSecret: String = "",
         accessToken: String = "",
+        refreshToken: String = "",
         openId: String = "",
         documentInput: String = "",
         resolvedFileId: String = "",
         displayTitle: String = "腾讯文档档期表"
     ) {
         self.clientId = clientId
+        self.clientSecret = clientSecret
         self.accessToken = accessToken
+        self.refreshToken = refreshToken
         self.openId = openId
         self.documentInput = documentInput
         self.resolvedFileId = resolvedFileId
         self.displayTitle = displayTitle
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case clientId, clientSecret, accessToken, refreshToken, openId, documentInput, resolvedFileId, displayTitle
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        clientId = try c.decodeIfPresent(String.self, forKey: .clientId) ?? ""
+        clientSecret = try c.decodeIfPresent(String.self, forKey: .clientSecret) ?? ""
+        accessToken = try c.decodeIfPresent(String.self, forKey: .accessToken) ?? ""
+        refreshToken = try c.decodeIfPresent(String.self, forKey: .refreshToken) ?? ""
+        openId = try c.decodeIfPresent(String.self, forKey: .openId) ?? ""
+        documentInput = try c.decodeIfPresent(String.self, forKey: .documentInput) ?? ""
+        resolvedFileId = try c.decodeIfPresent(String.self, forKey: .resolvedFileId) ?? ""
+        displayTitle = try c.decodeIfPresent(String.self, forKey: .displayTitle) ?? "腾讯文档档期表"
     }
 
     public var isConfigured: Bool {
@@ -391,24 +413,87 @@ public final class TencentDocsClient {
         try checkRetError(json)
     }
 
-    // MARK: - 6. 编辑整条订单并写回腾讯文档对应行（A~M 列）
+    // MARK: - 6. 编辑整条订单并写回腾讯文档对应行（支持跨月改期迁移 & 退单清空）
 
     public func updateBooking(
         record: BookingRecord,
+        targetSheetName: String? = nil,
         config: TencentDocsConfig
     ) async throws {
         guard config.isConfigured else { throw TencentDocsError.missingConfig }
         let fileId = try await resolveFileId(config: config)
         let sheets = try await fetchSheets(fileId: fileId, config: config)
-        guard let targetSheet = findSheet(named: record.sheetName, in: sheets) else {
+        guard let srcSheet = findSheet(named: record.sheetName, in: sheets) else {
             throw TencentDocsError.sheetNotFound(record.sheetName)
         }
-        let scan = try await fetchSheetRangeWithFormat(fileId: fileId, sheetId: targetSheet.sheetId, range: "A1:M2", config: config)
-        let cellFormat = buildCellFormat(from: scan.sampleTextFormat)
+
+        let destName = (targetSheetName ?? record.sheetName).trimmingCharacters(in: .whitespacesAndNewlines)
+        let isCrossMonth = !destName.isEmpty && destName != record.sheetName
+
+        let encodedFileId = fileId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileId
+        guard let url = URL(string: "\(baseURL)/openapi/spreadsheet/v3/files/\(encodedFileId)/batchUpdate") else {
+            throw TencentDocsError.invalidDocumentLink
+        }
+
         let fmt: (Double, Bool) -> String = { val, hasVal in
             guard hasVal else { return "" }
             return abs(val - val.rounded()) < 0.005 ? String(format: "%.0f", val) : String(format: "%.2f", val)
         }
+
+        if isCrossMonth {
+            guard let dstSheet = findSheet(named: destName, in: sheets) else {
+                throw TencentDocsError.sheetNotFound(destName)
+            }
+            let scan = try await fetchSheetRangeWithFormat(fileId: fileId, sheetId: dstSheet.sheetId, range: "A1:M150", config: config)
+            var lastUsed = 0
+            var dataCount = 0
+            for (idx, row) in scan.rows.enumerated() where idx >= 1 {
+                if row.dropFirst().contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                    lastUsed = idx
+                    dataCount += 1
+                }
+            }
+            let cellFormat = buildCellFormat(from: scan.sampleTextFormat)
+            let cells = [
+                "\(dataCount + 1)", record.customerName, record.contact, record.appointmentDay,
+                record.appointmentTime, record.preRemark,
+                fmt(record.deposit, record.hasDepositValue),
+                fmt(record.balance, record.hasBalanceValue),
+                fmt(record.totalAmount, record.hasTotalValue),
+                record.makeupArtist, record.photographer, record.postRemark,
+                record.isBalancePaid ? "已结清" : "未结清"
+            ]
+            let emptyVals: [[String: Any]] = (0..<13).map { _ in ["cellValue": ["text": ""]] }
+            let requests: [[String: Any]] = [
+                [
+                    "updateRangeRequest": [
+                        "sheetId": dstSheet.sheetId,
+                        "gridData": [
+                            "startRow": lastUsed + 1,
+                            "startColumn": 0,
+                            "rows": [["values": buildRowPayloads(cells: cells, cellFormat: cellFormat)]]
+                        ]
+                    ]
+                ],
+                [
+                    "updateRangeRequest": [
+                        "sheetId": srcSheet.sheetId,
+                        "gridData": [
+                            "startRow": max(1, record.rowNumber - 1),
+                            "startColumn": 0,
+                            "rows": [["values": emptyVals]]
+                        ]
+                    ]
+                ]
+            ]
+            let bodyData = try JSONSerialization.data(withJSONObject: ["requests": requests])
+            let json = try await performRequest(url: url, method: "POST", body: bodyData, config: config)
+            try checkRetError(json)
+            return
+        }
+
+        let scan = try await fetchSheetRangeWithFormat(fileId: fileId, sheetId: srcSheet.sheetId, range: "A1:M2", config: config)
+        let cellFormat = buildCellFormat(from: scan.sampleTextFormat)
         let cells = [
             record.serialNo,
             record.customerName,
@@ -428,11 +513,11 @@ public final class TencentDocsClient {
         var requests: [[String: Any]] = []
         let headerRow = scan.rows.first ?? []
         if headerRow.count <= 12 || headerRow[12].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            requests.append(makeBalanceStatusHeaderRequest(sheetId: targetSheet.sheetId, baseFormat: cellFormat))
+            requests.append(makeBalanceStatusHeaderRequest(sheetId: srcSheet.sheetId, baseFormat: cellFormat))
         }
         requests.append([
             "updateRangeRequest": [
-                "sheetId": targetSheet.sheetId,
+                "sheetId": srcSheet.sheetId,
                 "gridData": [
                     "startRow": max(1, record.rowNumber - 1),
                     "startColumn": 0,
@@ -443,13 +528,61 @@ public final class TencentDocsClient {
             ]
         ])
 
+        let bodyData = try JSONSerialization.data(withJSONObject: ["requests": requests])
+        let json = try await performRequest(url: url, method: "POST", body: bodyData, config: config)
+        try checkRetError(json)
+    }
+
+    public func cancelBooking(sheetName: String, rowNumber: Int, config: TencentDocsConfig) async throws {
+        guard config.isConfigured else { throw TencentDocsError.missingConfig }
+        let fileId = try await resolveFileId(config: config)
+        let sheets = try await fetchSheets(fileId: fileId, config: config)
+        guard let srcSheet = findSheet(named: sheetName, in: sheets) else {
+            throw TencentDocsError.sheetNotFound(sheetName)
+        }
         let encodedFileId = fileId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileId
         guard let url = URL(string: "\(baseURL)/openapi/spreadsheet/v3/files/\(encodedFileId)/batchUpdate") else {
             throw TencentDocsError.invalidDocumentLink
         }
-        let bodyData = try JSONSerialization.data(withJSONObject: ["requests": requests])
+        let emptyVals: [[String: Any]] = (0..<13).map { _ in ["cellValue": ["text": ""]] }
+        let bodyData = try JSONSerialization.data(withJSONObject: [
+            "requests": [[
+                "updateRangeRequest": [
+                    "sheetId": srcSheet.sheetId,
+                    "gridData": ["startRow": max(1, rowNumber - 1), "startColumn": 0, "rows": [["values": emptyVals]]]
+                ]
+            ]]
+        ])
         let json = try await performRequest(url: url, method: "POST", body: bodyData, config: config)
         try checkRetError(json)
+    }
+
+    /// 使用 Refresh-Token 自动刷新 Access-Token
+    public func refreshAccessToken(config: TencentDocsConfig) async -> (accessToken: String, refreshToken: String)? {
+        let cid = config.clientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sec = config.clientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rt = config.refreshToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cid.isEmpty, !sec.isEmpty, !rt.isEmpty else { return nil }
+        var comps = URLComponents(string: "\(baseURL)/oauth/v2/token")
+        comps?.queryItems = [
+            URLQueryItem(name: "client_id", value: cid),
+            URLQueryItem(name: "client_secret", value: sec),
+            URLQueryItem(name: "grant_type", value: "refresh_token"),
+            URLQueryItem(name: "refresh_token", value: rt)
+        ]
+        guard let url = comps?.url else { return nil }
+        do {
+            let (data, resp) = try await session.data(from: url)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let newAccess = obj["access_token"] as? String, !newAccess.isEmpty else {
+                return nil
+            }
+            let newRefresh = (obj["refresh_token"] as? String) ?? rt
+            return (newAccess, newRefresh)
+        } catch {
+            return nil
+        }
     }
 
     private func buildCellFormat(from inherited: [String: Any]?) -> [String: Any] {

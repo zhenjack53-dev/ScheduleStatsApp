@@ -44,6 +44,21 @@ struct QuickAddTabView: View {
                         // 2. 模糊自然语言输入卡片
                         fuzzyInputCard
 
+                        // 2.5 撞档提醒横幅
+                        if !conflictWarningText.isEmpty {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundColor(.orange)
+                                Text("撞档提醒：\(conflictWarningText)")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundColor(.primary)
+                                Spacer()
+                            }
+                            .padding(12)
+                            .background(Color.orange.opacity(0.14))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+
                         // 3. 识别结果与微调卡片
                         fieldsCard
 
@@ -128,12 +143,23 @@ struct QuickAddTabView: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundColor(.secondary)
                 Spacer()
+                Button("粘贴并识别") {
+                    if let pasted = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !pasted.isEmpty {
+                        rawInput = pasted
+                        parseNow(pasted)
+                        store.showToast("已粘贴并识别")
+                    } else {
+                        store.showToast("剪贴板为空")
+                    }
+                }
+                .font(.caption.weight(.semibold))
                 if !rawInput.isEmpty {
                     Button("清空") {
                         rawInput = ""
                         resetDraft()
                     }
                     .font(.caption)
+                    .padding(.leading, 8)
                 }
             }
 
@@ -207,9 +233,15 @@ struct QuickAddTabView: View {
                     Divider()
                     fieldRow("总额 (¥)", text: $totalText, placeholder: "输入定金和尾款自动计算", field: .total, keyboard: .decimalPad)
                     Divider()
-                    fieldRow("摄影师", text: $draft.photographer, placeholder: "如 阿哲", field: .photographer)
+                    fieldRow("摄影师", text: $draft.photographer, placeholder: "点下方快捷选择或手输", field: .photographer)
+                    if !store.knownPhotographers.isEmpty {
+                        quickStaffChips(names: store.knownPhotographers, current: $draft.photographer)
+                    }
                     Divider()
-                    fieldRow("化妆师", text: $draft.makeupArtist, placeholder: "如 小美", field: .makeupArtist)
+                    fieldRow("化妆师", text: $draft.makeupArtist, placeholder: "点下方快捷选择或手输", field: .makeupArtist)
+                    if !store.knownMakeupArtists.isEmpty {
+                        quickStaffChips(names: store.knownMakeupArtists, current: $draft.makeupArtist)
+                    }
                 }
 
                 Group {
@@ -315,6 +347,61 @@ struct QuickAddTabView: View {
     }
 
     // MARK: - Helpers
+
+    private var conflictWarningText: String {
+        guard let wb = store.workbook else { return "" }
+        let targetDay = store.analyzer.extractDayNumber(from: draft.appointmentDay)
+        guard targetDay > 0 else { return "" }
+        let qTime = store.analyzer.parseTimeMinutes(from: draft.appointmentTime)
+        let qPhotos = BookingRecord.splitStaffNames(draft.photographer)
+        let qMakeups = BookingRecord.splitStaffNames(draft.makeupArtist)
+        guard !qPhotos.isEmpty || !qMakeups.isEmpty else { return "" }
+
+        var warnings: [String] = []
+        for r in wb.records where r.sheetName == draft.targetSheetName {
+            guard store.analyzer.extractDayNumber(from: r.appointmentDay) == targetDay else { continue }
+            let rTime = store.analyzer.parseTimeMinutes(from: r.appointmentTime)
+            let closeInTime = qTime == 9999 || rTime == 9999 || abs(qTime - rTime) <= 120
+            guard closeInTime else { continue }
+            for p in qPhotos where r.photographerList.contains(p) {
+                warnings.append("摄影师「\(p)」当天 \(r.appointmentTime) 已有「\(r.customerName)」")
+            }
+            for m in qMakeups where r.makeupArtistList.contains(m) {
+                warnings.append("化妆师「\(m)」当天 \(r.appointmentTime) 已有「\(r.customerName)」")
+            }
+        }
+        return warnings.prefix(2).joined(separator: "；")
+    }
+
+    private func quickStaffChips(names: [String], current: Binding<String>) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(names, id: \.self) { name in
+                    let list = BookingRecord.splitStaffNames(current.wrappedValue)
+                    let active = list.contains(name)
+                    Button {
+                        var arr = list
+                        if active {
+                            arr.removeAll { $0 == name }
+                        } else {
+                            arr.append(name)
+                        }
+                        current.wrappedValue = arr.joined(separator: "/")
+                    } label: {
+                        Text(active ? "✓ \(name)" : "+ \(name)")
+                            .font(.caption2.weight(.medium))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(active ? Color.accentColor : Color(.tertiarySystemGroupedBackground))
+                            .foregroundColor(active ? Color(.systemBackground) : .primary)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.bottom, 8)
+        }
+    }
 
     private var canSubmit: Bool {
         !draft.customerName.trimmingCharacters(in: .whitespaces).isEmpty

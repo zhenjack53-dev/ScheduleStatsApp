@@ -81,7 +81,7 @@ final class ScheduleStore: ObservableObject {
         defer { isSyncingCloud = false }
 
         do {
-            let result = try await tencentClient.fetchWorkbook(config: tencentConfig, analyzer: analyzer)
+            let result = try await fetchWithAutoRefresh()
             var updatedConfig = tencentConfig
             updatedConfig.resolvedFileId = result.fileId
             saveTencentConfig(updatedConfig)
@@ -99,6 +99,23 @@ final class ScheduleStore: ObservableObject {
             if !silentOnError {
                 self.errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    private func fetchWithAutoRefresh() async throws -> (workbook: ScheduleWorkbook, fileId: String, sheets: [TencentSheetInfo]) {
+        do {
+            return try await tencentClient.fetchWorkbook(config: tencentConfig, analyzer: analyzer)
+        } catch {
+            let msg = error.localizedDescription
+            if (msg.contains("401") || msg.contains("37019") || msg.contains("10301") || msg.contains("400006")),
+               let refreshed = await tencentClient.refreshAccessToken(config: tencentConfig) {
+                var cfg = tencentConfig
+                cfg.accessToken = refreshed.accessToken
+                cfg.refreshToken = refreshed.refreshToken
+                saveTencentConfig(cfg)
+                return try await tencentClient.fetchWorkbook(config: cfg, analyzer: analyzer)
+            }
+            throw error
         }
     }
 
@@ -203,15 +220,20 @@ final class ScheduleStore: ObservableObject {
         }
     }
 
-    /// 管理员编辑整条订单并同步回腾讯文档
-    func updateBooking(_ updated: BookingRecord) async -> Bool {
+    /// 管理员编辑整条订单并同步回腾讯文档（支持跨月改期）
+    func updateBooking(_ updated: BookingRecord, targetSheetName: String? = nil) async -> Bool {
         if isUsingCloudSource && tencentConfig.isConfigured {
             isWritingCloud = true
             defer { isWritingCloud = false }
             do {
-                try await tencentClient.updateBooking(record: updated, config: tencentConfig)
-                replaceRecordLocally(updated)
-                showToast("已保存并同步到腾讯文档")
+                try await tencentClient.updateBooking(record: updated, targetSheetName: targetSheetName, config: tencentConfig)
+                if let target = targetSheetName, target != updated.sheetName {
+                    await syncFromTencentDocs(silentOnError: true)
+                    showToast("已改期迁移到「\(target)」")
+                } else {
+                    replaceRecordLocally(updated)
+                    showToast("已保存并同步到腾讯文档")
+                }
                 return true
             } catch {
                 self.errorMessage = error.localizedDescription
@@ -222,6 +244,38 @@ final class ScheduleStore: ObservableObject {
             showToast("已保存本地修改")
             return true
         }
+    }
+
+    /// 退单 / 清空该行
+    func cancelBooking(_ record: BookingRecord) async -> Bool {
+        if isUsingCloudSource && tencentConfig.isConfigured {
+            isWritingCloud = true
+            defer { isWritingCloud = false }
+            do {
+                try await tencentClient.cancelBooking(sheetName: record.sheetName, rowNumber: record.rowNumber, config: tencentConfig)
+                removeRecordLocally(record)
+                showToast("已退单并清空表格该行")
+                return true
+            } catch {
+                self.errorMessage = error.localizedDescription
+                return false
+            }
+        } else {
+            removeRecordLocally(record)
+            showToast("已从本地移除该订单")
+            return true
+        }
+    }
+
+    private func removeRecordLocally(_ record: BookingRecord) {
+        guard let wb = workbook else { return }
+        let list = wb.records.filter { $0.id != record.id }
+        self.workbook = ScheduleWorkbook(
+            fileName: wb.fileName,
+            importedAt: wb.importedAt,
+            sheetNames: wb.sheetNames,
+            records: list
+        )
     }
 
     private func replaceRecordLocally(_ updated: BookingRecord) {

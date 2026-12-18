@@ -6,7 +6,9 @@ struct TencentDocsSettingsSheet: View {
     @Environment(\.dismiss) var dismiss
 
     @State private var clientId: String = ""
+    @State private var clientSecret: String = ""
     @State private var accessToken: String = ""
+    @State private var refreshToken: String = ""
     @State private var openId: String = ""
     @State private var documentInput: String = ""
     @State private var displayTitle: String = ""
@@ -29,10 +31,16 @@ struct TencentDocsSettingsSheet: View {
                     TextField("Client-Id（应用 ID）", text: $clientId)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    SecureField("Client-Secret（选填，用于自动续期）", text: $clientSecret)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                     TextField("Open-Id（用户 OpenID）", text: $openId)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     SecureField("Access-Token（用户访问令牌）", text: $accessToken)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("Refresh-Token（选填，1年自动续期）", text: $refreshToken)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 } header: {
@@ -83,7 +91,9 @@ struct TencentDocsSettingsSheet: View {
             }
             .onAppear {
                 clientId = store.tencentConfig.clientId
+                clientSecret = store.tencentConfig.clientSecret
                 accessToken = store.tencentConfig.accessToken
+                refreshToken = store.tencentConfig.refreshToken
                 openId = store.tencentConfig.openId
                 documentInput = store.tencentConfig.documentInput.isEmpty ? store.tencentConfig.resolvedFileId : store.tencentConfig.documentInput
                 displayTitle = store.tencentConfig.displayTitle
@@ -101,7 +111,9 @@ struct TencentDocsSettingsSheet: View {
     private func saveAndSync() {
         let cfg = TencentDocsConfig(
             clientId: clientId.trimmingCharacters(in: .whitespacesAndNewlines),
+            clientSecret: clientSecret.trimmingCharacters(in: .whitespacesAndNewlines),
             accessToken: accessToken.trimmingCharacters(in: .whitespacesAndNewlines),
+            refreshToken: refreshToken.trimmingCharacters(in: .whitespacesAndNewlines),
             openId: openId.trimmingCharacters(in: .whitespacesAndNewlines),
             documentInput: documentInput.trimmingCharacters(in: .whitespacesAndNewlines),
             resolvedFileId: "",

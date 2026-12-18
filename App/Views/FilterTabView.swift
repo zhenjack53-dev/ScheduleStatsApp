@@ -74,7 +74,7 @@ struct FilterTabView: View {
                     calendarCard
                         .padding(.horizontal, 16)
 
-                    // 3. 客人姓名手动输入筛选
+                    // 3. 客人姓名手动输入筛选 + 复制当日排班
                     HStack(spacing: 8) {
                         HStack(spacing: 6) {
                             Image(systemName: "magnifyingglass")
@@ -87,11 +87,21 @@ struct FilterTabView: View {
                         .background(Color(.secondarySystemGroupedBackground))
                         .clipShape(Capsule())
 
-                        Button("不限全部") {
+                        Button("复制排班") {
+                            copyCurrentSchedule()
+                        }
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .background(Color(.secondarySystemGroupedBackground))
+                        .foregroundColor(.primary)
+                        .clipShape(Capsule())
+
+                        Button("不限") {
                             store.filterCriteria = FilterCriteria()
                         }
                         .font(.caption.weight(.medium))
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 11)
                         .padding(.vertical, 9)
                         .background(Color(.secondarySystemGroupedBackground))
                         .foregroundColor(.primary)
@@ -375,9 +385,24 @@ struct FilterTabView: View {
             }
 
             if isExpanded {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     if !record.contact.isEmpty {
-                        Text("联系方式：\(record.contact)")
+                        Button {
+                            handleContactTap(record.contact)
+                        } label: {
+                            HStack {
+                                Text("联系方式：\(record.contact)")
+                                    .foregroundColor(.secondary)
+                                Spacer()
+                                Text("拨打 / 复制")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color.accentColor.opacity(0.14))
+                                    .foregroundColor(.primary)
+                                    .clipShape(Capsule())
+                            }
+                        }
                     }
                     Text("金额明细：定金 ¥\(store.formatMoney(record.deposit)) · 尾款 ¥\(store.formatMoney(record.balance)) · 总额 ¥\(store.formatMoney(record.effectiveTotal))")
                     if !record.combinedRemarks.isEmpty {
@@ -431,6 +456,32 @@ struct FilterTabView: View {
                 .background(isSelected ? Color.accentColor : Color(.secondarySystemGroupedBackground))
                 .foregroundColor(isSelected ? Color(.systemBackground) : .primary)
                 .clipShape(Capsule())
+        }
+    }
+
+    private func copyCurrentSchedule() {
+        let list = store.filteredRecords
+        guard !list.isEmpty else {
+            store.showToast("当前没有可复制的排班")
+            return
+        }
+        var lines = ["【橙月排班 · \(filterDateTitle)（共 \(list.count) 单）】"]
+        for (idx, r) in list.enumerated() {
+            let t = [r.appointmentDay, r.appointmentTime].filter { !$0.isEmpty }.joined(separator: " ")
+            let staff = "摄:\(r.photographer.isEmpty ? "待定" : r.photographer) 妆:\(r.makeupArtist.isEmpty ? "待定" : r.makeupArtist)"
+            let rem = r.combinedRemarks.isEmpty ? "" : " (\(r.combinedRemarks))"
+            lines.append("\(idx + 1). \(t) \(r.customerName.isEmpty ? "(未填)" : r.customerName) | \(staff) | \(r.balanceStatus)\(rem)")
+        }
+        store.copyToClipboard(lines.joined(separator: "\n"), label: "当日排班表")
+    }
+
+    private func handleContactTap(_ contact: String) {
+        if let regex = try? NSRegularExpression(pattern: #"1[3-9]\d{9}"#),
+           let m = regex.firstMatch(in: contact, range: NSRange(location: 0, length: (contact as NSString).length)),
+           let url = URL(string: "tel://\((contact as NSString).substring(with: m.range))") {
+            UIApplication.shared.open(url)
+        } else {
+            store.copyToClipboard(contact, label: "联系方式")
         }
     }
 

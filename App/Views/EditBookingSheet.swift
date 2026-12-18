@@ -7,6 +7,7 @@ struct EditBookingSheet: View {
 
     let original: BookingRecord
 
+    @State private var targetSheetName: String
     @State private var customerName: String
     @State private var contact: String
     @State private var appointmentDay: String
@@ -20,9 +21,11 @@ struct EditBookingSheet: View {
     @State private var postRemark: String
     @State private var isBalancePaid: Bool
     @State private var isSaving: Bool = false
+    @State private var showCancelAlert: Bool = false
 
     init(record: BookingRecord, formatMoney: (Double) -> String) {
         self.original = record
+        _targetSheetName = State(initialValue: record.sheetName)
         _customerName = State(initialValue: record.customerName)
         _contact = State(initialValue: record.contact)
         _appointmentDay = State(initialValue: record.appointmentDay)
@@ -41,6 +44,11 @@ struct EditBookingSheet: View {
         NavigationStack {
             Form {
                 Section("订单位置：\(original.sheetName) · 第 \(original.rowNumber) 行") {
+                    Picker("所属月份（可改期）", selection: $targetSheetName) {
+                        ForEach(store.workbook?.sheetNames ?? (1...12).map { "\($0)月" }, id: \.self) { sheet in
+                            Text(sheet).tag(sheet)
+                        }
+                    }
                     row("客人姓名", text: $customerName)
                     row("联系方式", text: $contact)
                     row("预约日期", text: $appointmentDay)
@@ -88,11 +96,35 @@ struct EditBookingSheet: View {
                         }
                     }
                     .disabled(isSaving)
+
+                    Button(role: .destructive) {
+                        showCancelAlert = true
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("退单 / 移除该行")
+                            Spacer()
+                        }
+                    }
+                    .disabled(isSaving)
                 }
             }
             .navigationTitle("编辑订单")
             .navigationBarTitleDisplayMode(.inline)
             .keyboardDismissible()
+            .alert("确认退单并清空该行？", isPresented: $showCancelAlert) {
+                Button("取消", role: .cancel) {}
+                Button("确认退单", role: .destructive) {
+                    Task {
+                        isSaving = true
+                        let ok = await store.cancelBooking(original)
+                        isSaving = false
+                        if ok { dismiss() }
+                    }
+                }
+            } message: {
+                Text("将清空「\(original.sheetName) 第\(original.rowNumber)行 \(original.customerName)」的表格记录。")
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
@@ -150,7 +182,7 @@ struct EditBookingSheet: View {
             isBalancePaid: isBalancePaid,
             balanceStatus: isBalancePaid ? "已结清" : "未结清"
         )
-        let ok = await store.updateBooking(updated)
+        let ok = await store.updateBooking(updated, targetSheetName: targetSheetName)
         if ok { dismiss() }
     }
 }
