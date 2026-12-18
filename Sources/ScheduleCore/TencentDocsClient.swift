@@ -191,7 +191,7 @@ public final class TencentDocsClient {
             let rows = try await fetchSheetRange(
                 fileId: fileId,
                 sheetId: sheet.sheetId,
-                range: "A1:L\(maxRow)",
+                range: "A1:M\(maxRow)",
                 config: config
             )
             rawSheets.append(RawSheet(name: sheet.title, rows: rows))
@@ -290,7 +290,7 @@ public final class TencentDocsClient {
         let scanResult = try await fetchSheetRangeWithFormat(
             fileId: fileId,
             sheetId: targetSheet.sheetId,
-            range: "A1:L\(scanMaxRow)",
+            range: "A1:M\(scanMaxRow)",
             config: config
         )
         let existingRows = scanResult.rows
@@ -311,52 +311,28 @@ public final class TencentDocsClient {
         let nextSerial = "\(dataRowCount + 1)"
         let cells = draft.toRowCells(serialNo: nextSerial)
 
-        // 统一字体样式：优先沿用该表已有数据行的字体和字号，默认 11 号微软雅黑（避免 API 默认小号宋体）
-        var textFormat: [String: Any] = [
-            "font": "Microsoft YaHei",
-            "fontSize": 11
-        ]
-        if let inherited = inheritedTextFormat {
-            if let f = inherited["font"] as? String, !f.isEmpty {
-                textFormat["font"] = f
-            }
-            if let sz = inherited["fontSize"] as? Int, sz > 0 {
-                textFormat["fontSize"] = sz
-            }
-        }
-        let cellFormat: [String: Any] = ["textFormat": textFormat]
+        let cellFormat = buildCellFormat(from: inheritedTextFormat)
+        let cellPayloads = buildRowPayloads(cells: cells, cellFormat: cellFormat)
 
-        // 构造 updateRangeRequest
-        let cellPayloads: [[String: Any]] = cells.enumerated().map { colIdx, text in
-            // A(0) 序号列、G(6)/H(7)/I(8) 金额列若是数字，以 number 类型写入
-            if (colIdx == 0 || colIdx == 6 || colIdx == 7 || colIdx == 8), let num = Double(text) {
-                return [
-                    "cellValue": ["number": num],
-                    "cellFormat": cellFormat
-                ]
-            }
-            return [
-                "cellValue": ["text": text],
-                "cellFormat": cellFormat
-            ]
+        var requests: [[String: Any]] = []
+        let headerRow = existingRows.first ?? []
+        if headerRow.count <= 12 || headerRow[12].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            requests.append(makeBalanceStatusHeaderRequest(sheetId: targetSheet.sheetId, baseFormat: cellFormat))
         }
-
-        let requestBody: [String: Any] = [
-            "requests": [
-                [
-                    "updateRangeRequest": [
-                        "sheetId": targetSheet.sheetId,
-                        "gridData": [
-                            "startRow": targetRowIndex,
-                            "startColumn": 0,
-                            "rows": [
-                                ["values": cellPayloads]
-                            ]
-                        ]
+        requests.append([
+            "updateRangeRequest": [
+                "sheetId": targetSheet.sheetId,
+                "gridData": [
+                    "startRow": targetRowIndex,
+                    "startColumn": 0,
+                    "rows": [
+                        ["values": cellPayloads]
                     ]
                 ]
             ]
-        ]
+        ])
+
+        let requestBody: [String: Any] = ["requests": requests]
 
         let encodedFileId = fileId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileId
         guard let url = URL(string: "\(baseURL)/openapi/spreadsheet/v3/files/\(encodedFileId)/batchUpdate") else {
@@ -368,6 +344,148 @@ public final class TencentDocsClient {
         try checkRetError(json)
 
         return (targetSheet.title, targetRowIndex + 1, fileId)
+    }
+
+    // MARK: - 5. 一键更新尾款结清状态（同步写入腾讯文档 M 列）
+
+    public func updateBalanceStatus(
+        sheetName: String,
+        rowNumber: Int,
+        balanceStatus: String,
+        config: TencentDocsConfig
+    ) async throws {
+        guard config.isConfigured else { throw TencentDocsError.missingConfig }
+        let fileId = try await resolveFileId(config: config)
+        let sheets = try await fetchSheets(fileId: fileId, config: config)
+        guard let targetSheet = findSheet(named: sheetName, in: sheets) else {
+            throw TencentDocsError.sheetNotFound(sheetName)
+        }
+        let scan = try await fetchSheetRangeWithFormat(fileId: fileId, sheetId: targetSheet.sheetId, range: "A1:M2", config: config)
+        let cellFormat = buildCellFormat(from: scan.sampleTextFormat)
+        let statusText = balanceStatus == "已结清" ? "已结清" : "未结清"
+
+        var requests: [[String: Any]] = []
+        let headerRow = scan.rows.first ?? []
+        if headerRow.count <= 12 || headerRow[12].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            requests.append(makeBalanceStatusHeaderRequest(sheetId: targetSheet.sheetId, baseFormat: cellFormat))
+        }
+        requests.append([
+            "updateRangeRequest": [
+                "sheetId": targetSheet.sheetId,
+                "gridData": [
+                    "startRow": max(1, rowNumber - 1),
+                    "startColumn": 12,
+                    "rows": [
+                        ["values": [["cellValue": ["text": statusText], "cellFormat": cellFormat]]]
+                    ]
+                ]
+            ]
+        ])
+
+        let encodedFileId = fileId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileId
+        guard let url = URL(string: "\(baseURL)/openapi/spreadsheet/v3/files/\(encodedFileId)/batchUpdate") else {
+            throw TencentDocsError.invalidDocumentLink
+        }
+        let bodyData = try JSONSerialization.data(withJSONObject: ["requests": requests])
+        let json = try await performRequest(url: url, method: "POST", body: bodyData, config: config)
+        try checkRetError(json)
+    }
+
+    // MARK: - 6. 编辑整条订单并写回腾讯文档对应行（A~M 列）
+
+    public func updateBooking(
+        record: BookingRecord,
+        config: TencentDocsConfig
+    ) async throws {
+        guard config.isConfigured else { throw TencentDocsError.missingConfig }
+        let fileId = try await resolveFileId(config: config)
+        let sheets = try await fetchSheets(fileId: fileId, config: config)
+        guard let targetSheet = findSheet(named: record.sheetName, in: sheets) else {
+            throw TencentDocsError.sheetNotFound(record.sheetName)
+        }
+        let scan = try await fetchSheetRangeWithFormat(fileId: fileId, sheetId: targetSheet.sheetId, range: "A1:M2", config: config)
+        let cellFormat = buildCellFormat(from: scan.sampleTextFormat)
+        let fmt: (Double, Bool) -> String = { val, hasVal in
+            guard hasVal else { return "" }
+            return abs(val - val.rounded()) < 0.005 ? String(format: "%.0f", val) : String(format: "%.2f", val)
+        }
+        let cells = [
+            record.serialNo,
+            record.customerName,
+            record.contact,
+            record.appointmentDay,
+            record.appointmentTime,
+            record.preRemark,
+            fmt(record.deposit, record.hasDepositValue),
+            fmt(record.balance, record.hasBalanceValue),
+            fmt(record.totalAmount, record.hasTotalValue),
+            record.makeupArtist,
+            record.photographer,
+            record.postRemark,
+            record.isBalancePaid ? "已结清" : "未结清"
+        ]
+
+        var requests: [[String: Any]] = []
+        let headerRow = scan.rows.first ?? []
+        if headerRow.count <= 12 || headerRow[12].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            requests.append(makeBalanceStatusHeaderRequest(sheetId: targetSheet.sheetId, baseFormat: cellFormat))
+        }
+        requests.append([
+            "updateRangeRequest": [
+                "sheetId": targetSheet.sheetId,
+                "gridData": [
+                    "startRow": max(1, record.rowNumber - 1),
+                    "startColumn": 0,
+                    "rows": [
+                        ["values": buildRowPayloads(cells: cells, cellFormat: cellFormat)]
+                    ]
+                ]
+            ]
+        ])
+
+        let encodedFileId = fileId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileId
+        guard let url = URL(string: "\(baseURL)/openapi/spreadsheet/v3/files/\(encodedFileId)/batchUpdate") else {
+            throw TencentDocsError.invalidDocumentLink
+        }
+        let bodyData = try JSONSerialization.data(withJSONObject: ["requests": requests])
+        let json = try await performRequest(url: url, method: "POST", body: bodyData, config: config)
+        try checkRetError(json)
+    }
+
+    private func buildCellFormat(from inherited: [String: Any]?) -> [String: Any] {
+        var textFormat: [String: Any] = ["font": "Microsoft YaHei", "fontSize": 11]
+        if let inherited {
+            if let f = inherited["font"] as? String, !f.isEmpty { textFormat["font"] = f }
+            if let sz = inherited["fontSize"] as? Int, sz > 0 { textFormat["fontSize"] = sz }
+        }
+        return ["textFormat": textFormat]
+    }
+
+    private func makeBalanceStatusHeaderRequest(sheetId: String, baseFormat: [String: Any]) -> [String: Any] {
+        var tf = (baseFormat["textFormat"] as? [String: Any]) ?? ["font": "Microsoft YaHei", "fontSize": 11]
+        tf["bold"] = true
+        return [
+            "updateRangeRequest": [
+                "sheetId": sheetId,
+                "gridData": [
+                    "startRow": 0,
+                    "startColumn": 12,
+                    "rows": [
+                        ["values": [["cellValue": ["text": "尾款状态"], "cellFormat": ["textFormat": tf]]]]
+                    ]
+                ]
+            ]
+        ]
+    }
+
+    private func buildRowPayloads(cells: [String], cellFormat: [String: Any]) -> [[String: Any]] {
+        cells.enumerated().map { colIdx, text in
+            let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if (colIdx == 0 || colIdx == 6 || colIdx == 7 || colIdx == 8), let num = Double(s) {
+                return ["cellValue": ["number": num], "cellFormat": cellFormat]
+            }
+            return ["cellValue": ["text": s], "cellFormat": cellFormat]
+        }
     }
 
     // MARK: - Helpers

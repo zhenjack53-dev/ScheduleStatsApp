@@ -191,9 +191,14 @@ public final class ScheduleAnalyzer {
         let dayNeedle = criteria.dayQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let keywordNeedle = criteria.keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        return workbook.records.filter { r in
+        let matched = workbook.records.filter { r in
             if let sheet = criteria.selectedSheet, r.sheetName != sheet {
                 return false
+            }
+            if criteria.selectedDay > 0 {
+                if extractDayNumber(from: r.appointmentDay) != criteria.selectedDay {
+                    return false
+                }
             }
             if let photo = criteria.selectedPhotographer {
                 if photo == "__UNASSIGNED__" {
@@ -220,19 +225,7 @@ public final class ScheduleAnalyzer {
                 }
             }
             if !keywordNeedle.isEmpty {
-                let haystack = [
-                    r.serialNo,
-                    r.customerName,
-                    r.contact,
-                    r.appointmentDay,
-                    r.appointmentTime,
-                    r.preRemark,
-                    r.postRemark,
-                    r.photographer,
-                    r.makeupArtist,
-                    r.sheetName
-                ].joined(separator: " ").lowercased()
-                if !haystack.contains(keywordNeedle) {
+                if !r.customerName.lowercased().contains(keywordNeedle) {
                     return false
                 }
             }
@@ -244,6 +237,42 @@ public final class ScheduleAnalyzer {
             }
             return true
         }
+
+        // 按月份 -> 日期 -> 预约时间升序排列（当天客人严格按预约时间先后展示）
+        return matched.sorted { a, b in
+            let ma = a.monthNumber ?? 99
+            let mb = b.monthNumber ?? 99
+            if ma != mb { return ma < mb }
+            let da = extractDayNumber(from: a.appointmentDay)
+            let db = extractDayNumber(from: b.appointmentDay)
+            if da != db { return da < db }
+            return parseTimeMinutes(from: a.appointmentTime) < parseTimeMinutes(from: b.appointmentTime)
+        }
+    }
+
+    public func extractDayNumber(from dayStr: String) -> Int {
+        let trimmed = dayStr.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return 0 }
+        if let regex = try? NSRegularExpression(pattern: #"月\s*(\d{1,2})"#),
+           let m = regex.firstMatch(in: trimmed, range: NSRange(location: 0, length: (trimmed as NSString).length)),
+           m.numberOfRanges >= 2 {
+            return Int((trimmed as NSString).substring(with: m.range(at: 1))) ?? 0
+        }
+        if let regex = try? NSRegularExpression(pattern: #"(\d{1,2})"#),
+           let m = regex.firstMatch(in: trimmed, range: NSRange(location: 0, length: (trimmed as NSString).length)),
+           m.numberOfRanges >= 2 {
+            return Int((trimmed as NSString).substring(with: m.range(at: 1))) ?? 0
+        }
+        return 0
+    }
+
+    public func parseTimeMinutes(from timeStr: String) -> Int {
+        let cleaned = timeStr.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "：", with: ":")
+        let parts = cleaned.split(separator: ":")
+        if parts.count >= 2, let h = Int(parts[0]), let m = Int(parts[1]) {
+            return h * 60 + m
+        }
+        return 9999
     }
 
     // MARK: - 4. 异常与未付尾款检测
@@ -251,13 +280,9 @@ public final class ScheduleAnalyzer {
     public func detectAnomalies(for record: BookingRecord) -> [AnomalyType] {
         var types: [AnomalyType] = []
 
-        // 1) 未付尾款：尾款 <= 0（且不是全额已由定金付清的情况，或总额 > 定金）
-        let remaining = record.effectiveTotal - record.deposit
-        if (!record.hasBalanceValue || record.balance <= 0.001) && (remaining > 0.01 || record.deposit > 0 || record.totalAmount > 0) {
-            // 如果 定金 == 总额 > 0，则不算未付尾款；否则算未付尾款
-            if !(record.hasTotalValue && record.totalAmount > 0 && abs(record.deposit - record.totalAmount) <= 0.01) {
-                types.append(.unpaidBalance)
-            }
+        // 1) 未付尾款：严格依据 M 列尾款状态（或旧数据全款付清判断）
+        if !record.isBalancePaid {
+            types.append(.unpaidBalance)
         }
 
         // 2) 金额不平：填了总额时，定金 + 尾款 ≠ 总额（误差 > 0.01）
@@ -352,6 +377,7 @@ public final class ScheduleAnalyzer {
         var makeupArtist: Int = 9
         var photographer: Int = 10
         var postRemark: Int = 11
+        var balanceStatus: Int = 12
     }
 
     private func parseSheetRows(_ rows: [[String]], sheetName: String, monthNumber: Int?) -> [BookingRecord] {
@@ -388,6 +414,7 @@ public final class ScheduleAnalyzer {
             let makeupArtist = cell(row, colMap.makeupArtist)
             let photographer = cell(row, colMap.photographer)
             let postRemark = cell(row, colMap.postRemark)
+            let rawStatus = cell(row, colMap.balanceStatus)
 
             // 跳过模板空行（即使 No. 预填了序号，只要核心业务字段全空就忽略）
             let hasBusinessContent = ![
@@ -405,6 +432,16 @@ public final class ScheduleAnalyzer {
             let depParsed = parseMoney(rawDeposit)
             let balParsed = parseMoney(rawBalance)
             let totParsed = parseMoney(rawTotal)
+
+            // 判定尾款结清状态：优先看 M 列「尾款状态」，无值时兼容传统逻辑（定金==总额>0 算已结清；或者无 M 列但填了大于 0 尾款且无状态列时不破坏旧测试）
+            let isPaid: Bool
+            if !rawStatus.isEmpty {
+                isPaid = (rawStatus.contains("已结清") || rawStatus.contains("已付") || rawStatus.contains("已收") || rawStatus == "结清") && !rawStatus.contains("未")
+            } else if totParsed.hasValue && totParsed.value > 0 && abs(depParsed.value - totParsed.value) <= 0.01 {
+                isPaid = true
+            } else {
+                isPaid = balParsed.hasValue && balParsed.value > 0.001
+            }
 
             let record = BookingRecord(
                 sheetName: sheetName,
@@ -424,7 +461,9 @@ public final class ScheduleAnalyzer {
                 hasTotalValue: totParsed.hasValue,
                 makeupArtist: makeupArtist,
                 photographer: photographer,
-                postRemark: postRemark
+                postRemark: postRemark,
+                isBalancePaid: isPaid,
+                balanceStatus: isPaid ? "已结清" : "未结清"
             )
             records.append(record)
         }
@@ -457,6 +496,8 @@ public final class ScheduleAnalyzer {
                 map.appointmentTime = i
             } else if h.contains("定金") || h.contains("订金") {
                 map.deposit = i
+            } else if h.contains("尾款状态") || h.contains("结清") {
+                map.balanceStatus = i
             } else if h.contains("尾款") {
                 map.balance = i
             } else if h.contains("总额") || h.contains("总价") || h.contains("合计") {

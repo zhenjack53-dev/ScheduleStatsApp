@@ -4,6 +4,7 @@ import ScheduleCore
 struct AnomalyTabView: View {
     @EnvironmentObject var store: ScheduleStore
     @State private var selectedType: AnomalyType? = nil
+    @State private var editingRecord: BookingRecord? = nil
 
     private var items: [AnomalyItem] {
         guard let wb = store.workbook else { return [] }
@@ -58,6 +59,19 @@ struct AnomalyTabView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .background(Color.red.opacity(0.08))
                                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                HStack(spacing: 8) {
+                                    Spacer()
+                                    Button(item.record.isBalancePaid ? "改为未结清" : "标记已结清") {
+                                        Task { await store.toggleBalanceStatus(for: item.record) }
+                                    }
+                                    .font(.caption2.weight(.semibold))
+                                    .buttonStyle(.bordered)
+                                    Button("编辑订单") {
+                                        editingRecord = item.record
+                                    }
+                                    .font(.caption2.weight(.semibold))
+                                    .buttonStyle(.borderedProminent)
+                                }
                             }
                             .padding(.vertical, 4)
                         }
@@ -65,6 +79,9 @@ struct AnomalyTabView: View {
                 }
             }
             .navigationTitle("异常与尾款提醒")
+            .sheet(item: $editingRecord) { rec in
+                EditBookingSheet(record: rec, formatMoney: store.formatMoney)
+            }
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {

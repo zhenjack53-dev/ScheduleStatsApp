@@ -15,6 +15,7 @@ public struct ParsedBookingDraft: Equatable {
     public var makeupArtist: String       // 化妆师
     public var photographer: String       // 摄影师
     public var postRemark: String         // 备注（后）
+    public var balanceStatus: String      // 尾款状态："未结清" / "已结清"
 
     public init(
         monthNumber: Int? = nil,
@@ -29,7 +30,8 @@ public struct ParsedBookingDraft: Equatable {
         totalAmount: Double? = nil,
         makeupArtist: String = "",
         photographer: String = "",
-        postRemark: String = ""
+        postRemark: String = "",
+        balanceStatus: String = "未结清"
     ) {
         self.monthNumber = monthNumber
         self.targetSheetName = targetSheetName
@@ -44,9 +46,10 @@ public struct ParsedBookingDraft: Equatable {
         self.makeupArtist = makeupArtist
         self.photographer = photographer
         self.postRemark = postRemark
+        self.balanceStatus = balanceStatus
     }
 
-    /// 转换为 12 列单元格文本（对应 2027档期.xlsx 的 A~L 列）
+    /// 转换为 13 列单元格文本（对应 2027档期.xlsx 的 A~M 列，M 列为尾款状态）
     public func toRowCells(serialNo: String) -> [String] {
         let fmt: (Double?) -> String = { val in
             guard let v = val else { return "" }
@@ -67,7 +70,8 @@ public struct ParsedBookingDraft: Equatable {
             fmt(totalAmount),
             makeupArtist,
             photographer,
-            postRemark
+            postRemark,
+            balanceStatus.isEmpty ? "未结清" : balanceStatus
         ]
     }
 }

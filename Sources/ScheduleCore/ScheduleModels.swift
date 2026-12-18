@@ -22,6 +22,8 @@ public struct BookingRecord: Identifiable, Hashable, Codable {
     public let makeupArtist: String       // 化妆师
     public let photographer: String       // 摄影师
     public let postRemark: String         // 备注（后：人员列后）
+    public let isBalancePaid: Bool        // 尾款是否已结清（优先看 M 列尾款状态）
+    public let balanceStatus: String      // "已结清" / "未结清"
 
     public init(
         id: UUID = UUID(),
@@ -42,7 +44,9 @@ public struct BookingRecord: Identifiable, Hashable, Codable {
         hasTotalValue: Bool,
         makeupArtist: String,
         photographer: String,
-        postRemark: String
+        postRemark: String,
+        isBalancePaid: Bool = false,
+        balanceStatus: String? = nil
     ) {
         self.id = id
         self.sheetName = sheetName
@@ -63,6 +67,8 @@ public struct BookingRecord: Identifiable, Hashable, Codable {
         self.makeupArtist = makeupArtist
         self.photographer = photographer
         self.postRemark = postRemark
+        self.isBalancePaid = isBalancePaid
+        self.balanceStatus = balanceStatus ?? (isBalancePaid ? "已结清" : "未结清")
     }
 
     /// 用于统计的有效总额：若填了总额则取总额，否则取 定金 + 尾款
@@ -196,10 +202,11 @@ public struct StaffStat: Identifiable, Equatable {
 /// 多条件组合筛选条件
 public struct FilterCriteria: Equatable {
     public var selectedSheet: String? = nil        // nil 表示全部月份
+    public var selectedDay: Int = 0                // 0 表示不限日期；1..31 表示指定日期
     public var selectedPhotographer: String? = nil // nil 表示全部摄影师
     public var selectedMakeupArtist: String? = nil // nil 表示全部化妆师
-    public var dayQuery: String = ""               // 预约日期（日）匹配
-    public var keyword: String = ""                // 客人姓名/联系方式/备注/人员关键词
+    public var dayQuery: String = ""               // 兼容文本日期匹配
+    public var keyword: String = ""                // 客人姓名手动输入筛选
     public var onlyAnomalies: Bool = false         // 仅看有异常的订单
     public var onlyUnpaidBalance: Bool = false     // 仅看未付尾款
 
@@ -207,6 +214,7 @@ public struct FilterCriteria: Equatable {
 
     public var isDefault: Bool {
         selectedSheet == nil
+            && selectedDay == 0
             && selectedPhotographer == nil
             && selectedMakeupArtist == nil
             && dayQuery.trimmingCharacters(in: .whitespaces).isEmpty

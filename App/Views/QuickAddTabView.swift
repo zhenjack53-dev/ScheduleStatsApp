@@ -210,6 +210,25 @@ struct QuickAddTabView: View {
                 fieldRow("备注（前）", text: $draft.preRemark, placeholder: "套餐/拍摄内容", field: .preRemark)
                 Divider()
                 fieldRow("备注（后）", text: $draft.postRemark, placeholder: "补充说明", field: .postRemark)
+                Divider()
+                HStack {
+                    Text("尾款状态")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button {
+                        draft.balanceStatus = (draft.balanceStatus == "已结清") ? "未结清" : "已结清"
+                    } label: {
+                        Text("\(draft.balanceStatus)（点击切换）")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(draft.balanceStatus == "已结清" ? Color.green.opacity(0.15) : Color.red.opacity(0.14))
+                            .foregroundColor(draft.balanceStatus == "已结清" ? .green : .red)
+                            .clipShape(Capsule())
+                    }
+                }
+                .padding(.vertical, 10)
             }
         }
         .padding(14)

@@ -165,4 +165,23 @@ final class ScheduleCoreTests: XCTestCase {
         XCTAssertEqual(qiqi.summary.orderCount, 2)
         XCTAssertEqual(qiqi.summary.totalRevenue, 2900, accuracy: 0.01)
     }
+
+    func testBalanceStatusColumnAndTimeSorting() throws {
+        let csv = """
+        No.,客人姓名,客人联系方式,预约时间（日）,预约时间（时：分）,备注,定金,尾款,总额,化妆师,摄影师,备注,尾款状态
+        1,晚单客人,,18,19:00,,100,299,399,小美,阿哲,,已结清
+        2,早单客人,,18,09:30,,100,299,399,小美,阿哲,,未结清
+        """
+        let analyzer = ScheduleAnalyzer()
+        let wb = try analyzer.parseData(Data(csv.utf8), fileName: "12月.csv")
+        var c = FilterCriteria()
+        c.selectedSheet = "12月"
+        c.selectedDay = 18
+        let sorted = analyzer.filter(workbook: wb, criteria: c)
+        XCTAssertEqual(sorted.count, 2)
+        XCTAssertEqual(sorted[0].customerName, "早单客人")
+        XCTAssertEqual(sorted[1].customerName, "晚单客人")
+        XCTAssertFalse(sorted[0].isBalancePaid)
+        XCTAssertTrue(sorted[1].isBalancePaid)
+    }
 }

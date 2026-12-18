@@ -11,9 +11,25 @@ final class ScheduleStore: ObservableObject {
     @Published var errorMessage: String? = nil
     @Published var toastMessage: String? = nil
 
-    // 导航与筛选状态
+    // 导航与筛选状态（默认筛选系统当天）
     @Published var selectedTab: Int = 0
-    @Published var filterCriteria: FilterCriteria = FilterCriteria()
+    @Published var filterCriteria: FilterCriteria = ScheduleStore.makeTodayCriteria()
+
+    static func makeTodayCriteria(availableSheets: [String]? = nil) -> FilterCriteria {
+        let now = Date()
+        let cal = Calendar.current
+        let month = cal.component(.month, from: now)
+        let day = cal.component(.day, from: now)
+        var c = FilterCriteria()
+        let monthSheet = "\(month)月"
+        if let sheets = availableSheets {
+            c.selectedSheet = sheets.contains(monthSheet) ? monthSheet : nil
+        } else {
+            c.selectedSheet = monthSheet
+        }
+        c.selectedDay = day
+        return c
+    }
 
     // 腾讯文档云同步状态
     @Published var tencentConfig: TencentDocsConfig = TencentDocsConfig()
@@ -28,6 +44,7 @@ final class ScheduleStore: ObservableObject {
     let tencentClient = TencentDocsClient()
 
     private let tencentConfigKey = "schedule_stats_tencent_docs_config_v1"
+    private var hasInitializedFilter = false
 
     init() {
         self.formatter = ReportFormatter(analyzer: analyzer)
@@ -73,6 +90,10 @@ final class ScheduleStore: ObservableObject {
             self.isUsingCloudSource = true
             self.lastSyncedAt = Date()
             self.errorMessage = nil
+            if !hasInitializedFilter {
+                hasInitializedFilter = true
+                self.filterCriteria = Self.makeTodayCriteria(availableSheets: result.workbook.sheetNames)
+            }
             showToast("已同步腾讯文档，共 \(result.workbook.records.count) 条订单")
         } catch {
             if !silentOnError {
@@ -113,6 +134,110 @@ final class ScheduleStore: ObservableObject {
         }
     }
 
+    /// 一键切换尾款结清状态（若连接腾讯文档则同步写回 M 列，否则更新本地）
+    func toggleBalanceStatus(for record: BookingRecord) async {
+        let nextPaid = !record.isBalancePaid
+        let nextStatus = nextPaid ? "已结清" : "未结清"
+        if isUsingCloudSource && tencentConfig.isConfigured {
+            isWritingCloud = true
+            defer { isWritingCloud = false }
+            do {
+                try await tencentClient.updateBalanceStatus(
+                    sheetName: record.sheetName,
+                    rowNumber: record.rowNumber,
+                    balanceStatus: nextStatus,
+                    config: tencentConfig
+                )
+                replaceRecordLocally(BookingRecord(
+                    id: record.id,
+                    sheetName: record.sheetName,
+                    monthNumber: record.monthNumber,
+                    rowNumber: record.rowNumber,
+                    serialNo: record.serialNo,
+                    customerName: record.customerName,
+                    contact: record.contact,
+                    appointmentDay: record.appointmentDay,
+                    appointmentTime: record.appointmentTime,
+                    preRemark: record.preRemark,
+                    deposit: record.deposit,
+                    balance: record.balance,
+                    totalAmount: record.totalAmount,
+                    hasDepositValue: record.hasDepositValue,
+                    hasBalanceValue: record.hasBalanceValue,
+                    hasTotalValue: record.hasTotalValue,
+                    makeupArtist: record.makeupArtist,
+                    photographer: record.photographer,
+                    postRemark: record.postRemark,
+                    isBalancePaid: nextPaid,
+                    balanceStatus: nextStatus
+                ))
+                showToast("已同步腾讯文档：\(nextStatus)")
+            } catch {
+                self.errorMessage = error.localizedDescription
+            }
+        } else {
+            replaceRecordLocally(BookingRecord(
+                id: record.id,
+                sheetName: record.sheetName,
+                monthNumber: record.monthNumber,
+                rowNumber: record.rowNumber,
+                serialNo: record.serialNo,
+                customerName: record.customerName,
+                contact: record.contact,
+                appointmentDay: record.appointmentDay,
+                appointmentTime: record.appointmentTime,
+                preRemark: record.preRemark,
+                deposit: record.deposit,
+                balance: record.balance,
+                totalAmount: record.totalAmount,
+                hasDepositValue: record.hasDepositValue,
+                hasBalanceValue: record.hasBalanceValue,
+                hasTotalValue: record.hasTotalValue,
+                makeupArtist: record.makeupArtist,
+                photographer: record.photographer,
+                postRemark: record.postRemark,
+                isBalancePaid: nextPaid,
+                balanceStatus: nextStatus
+            ))
+            showToast("已更新尾款状态：\(nextStatus)")
+        }
+    }
+
+    /// 管理员编辑整条订单并同步回腾讯文档
+    func updateBooking(_ updated: BookingRecord) async -> Bool {
+        if isUsingCloudSource && tencentConfig.isConfigured {
+            isWritingCloud = true
+            defer { isWritingCloud = false }
+            do {
+                try await tencentClient.updateBooking(record: updated, config: tencentConfig)
+                replaceRecordLocally(updated)
+                showToast("已保存并同步到腾讯文档")
+                return true
+            } catch {
+                self.errorMessage = error.localizedDescription
+                return false
+            }
+        } else {
+            replaceRecordLocally(updated)
+            showToast("已保存本地修改")
+            return true
+        }
+    }
+
+    private func replaceRecordLocally(_ updated: BookingRecord) {
+        guard let wb = workbook else { return }
+        var list = wb.records
+        if let idx = list.firstIndex(where: { $0.id == updated.id }) {
+            list[idx] = updated
+        }
+        self.workbook = ScheduleWorkbook(
+            fileName: wb.fileName,
+            importedAt: wb.importedAt,
+            sheetNames: wb.sheetNames,
+            records: list
+        )
+    }
+
     /// 未连接腾讯文档时，也支持先写入当前本地账本（方便试用快录效果）
     func appendBookingLocally(_ draft: ParsedBookingDraft) {
         let existingSheetCount = workbook?.records.filter { $0.sheetName == draft.targetSheetName }.count ?? 0
@@ -142,7 +267,9 @@ final class ScheduleStore: ObservableObject {
             hasTotalValue: draft.totalAmount != nil,
             makeupArtist: draft.makeupArtist,
             photographer: draft.photographer,
-            postRemark: draft.postRemark
+            postRemark: draft.postRemark,
+            isBalancePaid: draft.balanceStatus == "已结清",
+            balanceStatus: draft.balanceStatus
         )
         let title = workbook?.fileName ?? "本地档期表"
         self.workbook = ScheduleWorkbook(
