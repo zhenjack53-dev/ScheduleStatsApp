@@ -15,7 +15,7 @@ struct EmptyImportView: View {
                     .foregroundStyle(.tint)
 
                 VStack(spacing: 8) {
-                    Text("档期自动统计")
+                    Text("橙月 · 档期统计")
                         .font(.title.weight(.bold))
                     Text("支持对接腾讯文档在线表格与本地 Excel/CSV\n模糊一句话快录自动写入云文档，实时统计营收与尾款")
                         .font(.subheadline)

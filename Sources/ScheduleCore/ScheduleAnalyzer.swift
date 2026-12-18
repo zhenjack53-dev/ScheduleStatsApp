@@ -88,7 +88,10 @@ public final class ScheduleAnalyzer {
         }
     }
 
-    /// 按人员（摄影师 / 化妆师）统计，可指定单月或全年（sheetName == nil）
+    /// 按人员（摄影师 / 化妆师）统计，可指定单月或全年（sheetName == nil）。
+    /// 规则：
+    /// - 同单出现多位不同摄影师/化妆师时：每人各记 1 单，金额按出现份数平分；
+    /// - 同单内同一人员名字出现多次时：合并计入该人员名下（按其所占份数归集金额，单数不重复叠加）。
     public func staffStats(
         for workbook: ScheduleWorkbook,
         role: StaffRole,
@@ -98,7 +101,15 @@ public final class ScheduleAnalyzer {
             ? workbook.records
             : workbook.records.filter { $0.sheetName == sheetName }
 
-        var buckets: [String: [BookingRecord]] = [:]
+        struct StaffAccumulator {
+            var orderCount: Int = 0
+            var deposit: Double = 0
+            var balance: Double = 0
+            var revenue: Double = 0
+            var records: [BookingRecord] = []
+        }
+
+        var buckets: [String: StaffAccumulator] = [:]
         var unassignedRecords: [BookingRecord] = []
 
         for record in scoped {
@@ -106,19 +117,36 @@ public final class ScheduleAnalyzer {
             if names.isEmpty {
                 unassignedRecords.append(record)
             } else {
+                let totalSlots = Double(names.count)
+                var occurrenceByName: [String: Int] = [:]
                 for name in names {
-                    buckets[name, default: []].append(record)
+                    occurrenceByName[name, default: 0] += 1
+                }
+                for (name, occurrences) in occurrenceByName {
+                    let share = Double(occurrences) / totalSlots
+                    var acc = buckets[name] ?? StaffAccumulator()
+                    acc.orderCount += 1
+                    acc.deposit += record.deposit * share
+                    acc.balance += record.balance * share
+                    acc.revenue += record.effectiveTotal * share
+                    acc.records.append(record)
+                    buckets[name] = acc
                 }
             }
         }
 
-        var result: [StaffStat] = buckets.map { name, recs in
+        var result: [StaffStat] = buckets.map { name, acc in
             StaffStat(
                 role: role,
                 name: name,
                 isUnassigned: false,
-                summary: summarize(recs),
-                records: recs
+                summary: FinancialSummary(
+                    orderCount: acc.orderCount,
+                    totalDeposit: acc.deposit,
+                    totalBalance: acc.balance,
+                    totalRevenue: acc.revenue
+                ),
+                records: acc.records
             )
         }
         // 按接单数降序，再按总额降序，再按姓名升序
@@ -411,6 +439,7 @@ public final class ScheduleAnalyzer {
         for (i, raw) in header.enumerated() {
             let h = raw
                 .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: " ", with: "")
                 .replacingOccurrences(of: "（", with: "(")
                 .replacingOccurrences(of: "）", with: ")")
                 .replacingOccurrences(of: "：", with: ":")
@@ -473,11 +502,11 @@ public final class ScheduleAnalyzer {
         return (0, false)
     }
 
-    /// 兼容 Excel 日期序列号（如 46402 -> 2027-01-15）与纯数字日期（如 15.0 -> 15日）
+    /// 兼容 Excel 日期序列号（如 46402 -> 1月15日）、ISO 日期（2027-01-12）与纯数字日期（如 15.0 -> 15日）
     private func formatExcelDay(_ raw: String) -> String {
         guard !raw.isEmpty else { return "" }
         if let num = Double(raw) {
-            // Excel 日期序列号通常在 30000 ~ 60000 之间（1982~2064年）
+            // Excel 日期序列号通常在 30000 ~ 70000 之间（1982~2091年）
             if num >= 30000 && num <= 70000 {
                 let base = DateComponents(calendar: Calendar(identifier: .gregorian), timeZone: TimeZone(secondsFromGMT: 0), year: 1899, month: 12, day: 30).date!
                 let date = base.addingTimeInterval(floor(num) * 86400)
@@ -491,17 +520,26 @@ public final class ScheduleAnalyzer {
                 return "\(Int(num))日"
             }
         }
+        // 兼容 ISO-8601 日期（如 2027-01-12 或 2027-01-12T00:00:00Z）
+        let datePrefix = String(raw.prefix(10))
+        let parts = datePrefix.split(separator: "-")
+        if parts.count == 3, parts[0].count == 4, let m = Int(parts[1]), let d = Int(parts[2]), (1...12).contains(m), (1...31).contains(d) {
+            return "\(m)月\(d)日"
+        }
         return raw
     }
 
-    /// 兼容 Excel 时间小数（如 0.375 -> 09:00）
+    /// 兼容 Excel 时间小数（如 0.375 -> 09:00）与带日期的时间序列号（如 46402.54166 -> 13:00）
     private func formatExcelTime(_ raw: String) -> String {
         guard !raw.isEmpty else { return "" }
-        if let num = Double(raw), num >= 0 && num < 1 {
-            let totalMinutes = Int((num * 24.0 * 60.0).rounded())
-            let h = (totalMinutes / 60) % 24
-            let m = totalMinutes % 60
-            return String(format: "%02d:%02d", h, m)
+        if let num = Double(raw) {
+            let fraction = num >= 1 ? (num - floor(num)) : num
+            if fraction > 0 && fraction < 1 {
+                let totalMinutes = Int((fraction * 24.0 * 60.0).rounded())
+                let h = (totalMinutes / 60) % 24
+                let m = totalMinutes % 60
+                return String(format: "%02d:%02d", h, m)
+            }
         }
         return raw
     }

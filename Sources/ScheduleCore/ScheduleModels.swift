@@ -91,7 +91,7 @@ public struct BookingRecord: Identifiable, Hashable, Codable {
     public static func splitStaffNames(_ raw: String) -> [String] {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        let separators = CharacterSet(charactersIn: "/、+,，&")
+        let separators = CharacterSet(charactersIn: "/、+,，&｜| \t\n")
         return trimmed
             .components(separatedBy: separators)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

@@ -333,10 +333,23 @@ public final class TencentDocsClient {
         return sheets.first
     }
 
-    private func extractCellText(_ cellObj: [String: Any]) -> String {
+    public func extractCellText(_ cellObj: [String: Any]) -> String {
         guard let cv = cellObj["cellValue"] as? [String: Any] else { return "" }
         if let text = cv["text"] as? String {
             return text
+        }
+        if let timeObj = cv["time"] as? [String: Any] {
+            let month = timeObj["month"] as? Int ?? 0
+            let day = timeObj["day"] as? Int ?? 0
+            let hour = timeObj["hour"] as? Int ?? 0
+            let minute = timeObj["minute"] as? Int ?? 0
+            if month > 0 && day > 0 {
+                return "\(month)月\(day)日"
+            }
+            if hour > 0 || minute > 0 {
+                return String(format: "%02d:%02d", hour, minute)
+            }
+            return ""
         }
         if let num = cv["number"] as? Double {
             if abs(num - num.rounded()) < 0.0001 {
@@ -346,6 +359,15 @@ public final class TencentDocsClient {
         }
         if let num = cv["number"] as? Int {
             return String(num)
+        }
+        if let selectObj = cv["select"] as? [String: Any],
+           let selectedIds = selectObj["value"] as? [String],
+           let options = selectObj["options"] as? [[String: Any]] {
+            let map = Dictionary(uniqueKeysWithValues: options.compactMap { opt -> (String, String)? in
+                guard let id = opt["id"] as? String, let text = opt["text"] as? String else { return nil }
+                return (id, text)
+            })
+            return selectedIds.compactMap { map[$0] }.joined(separator: "/")
         }
         if let link = cv["link"] as? [String: Any], let text = link["text"] as? String {
             return text

@@ -124,5 +124,45 @@ final class ScheduleCoreTests: XCTestCase {
             client.extractEncodedId(from: "【腾讯文档】2027档期 https://docs.qq.com/sheet/DABCDEF12345"),
             "DABCDEF12345"
         )
+        // 验证腾讯文档 time 类型日期解析
+        let dateCell: [String: Any] = ["cellValue": ["time": ["year": 2027, "month": 1, "day": 12]]]
+        XCTAssertEqual(client.extractCellText(dateCell), "1月12日")
+        let timeCell: [String: Any] = ["cellValue": ["time": ["hour": 13, "minute": 0]]]
+        XCTAssertEqual(client.extractCellText(timeCell), "13:00")
+    }
+
+    func testMultiStaffSplitAndDuplicateStaffConsolidation() throws {
+        let csv = """
+        No.,客人姓名,客人联系方式,预约时间（日）,预约时间（时：分）,备注,定金,尾款,总额,化妆师,摄影师,备注
+        1,客人A,13800000001,10,10:00,双机位,1000,3000,4000,小美/琪琪,阿哲/大川,
+        2,客人B,13800000002,11,11:00,重复名字,600,1400,2000,小美/小美,阿哲/阿哲,
+        3,客人C,13800000003,12,12:00,三人份额,300,600,900,琪琪,阿哲/阿哲/大川,
+        """
+        let analyzer = ScheduleAnalyzer()
+        let wb = try analyzer.parseData(Data(csv.utf8), fileName: "1月.csv")
+
+        let photos = analyzer.staffStats(for: wb, role: .photographer)
+        let azhe = try XCTUnwrap(photos.first(where: { $0.name == "阿哲" }))
+        let dachuan = try XCTUnwrap(photos.first(where: { $0.name == "大川" }))
+
+        // 单1: 阿哲 1单 +2000, 大川 1单 +2000
+        // 单2: 阿哲 1单 +2000 (重复名字合并计入阿哲名下)
+        // 单3: 阿哲 1单 +600 (2/3), 大川 1单 +300 (1/3)
+        XCTAssertEqual(azhe.summary.orderCount, 3)
+        XCTAssertEqual(azhe.summary.totalRevenue, 4600, accuracy: 0.01)
+        XCTAssertEqual(azhe.summary.totalDeposit, 1300, accuracy: 0.01)
+        XCTAssertEqual(dachuan.summary.orderCount, 2)
+        XCTAssertEqual(dachuan.summary.totalRevenue, 2300, accuracy: 0.01)
+
+        // 化妆师验证
+        let makeups = analyzer.staffStats(for: wb, role: .makeupArtist)
+        let xiaomei = try XCTUnwrap(makeups.first(where: { $0.name == "小美" }))
+        let qiqi = try XCTUnwrap(makeups.first(where: { $0.name == "琪琪" }))
+        // 小美: 单1(2000) + 单2(2000) = 2单 4000
+        // 琪琪: 单1(2000) + 单3(900) = 2单 2900
+        XCTAssertEqual(xiaomei.summary.orderCount, 2)
+        XCTAssertEqual(xiaomei.summary.totalRevenue, 4000, accuracy: 0.01)
+        XCTAssertEqual(qiqi.summary.orderCount, 2)
+        XCTAssertEqual(qiqi.summary.totalRevenue, 2900, accuracy: 0.01)
     }
 }
