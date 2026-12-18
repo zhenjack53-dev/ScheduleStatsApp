@@ -75,6 +75,7 @@ struct TencentDocsSettingsSheet: View {
             }
             .navigationTitle("腾讯文档对接设置")
             .navigationBarTitleDisplayMode(.inline)
+            .keyboardDismissible()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }

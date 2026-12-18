@@ -106,6 +106,7 @@ struct FilterTabView: View {
                 }
             }
             .navigationTitle("组合筛选")
+            .keyboardDismissible()
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {

@@ -154,6 +154,7 @@ struct QuickAddTabView: View {
                 }
             }
             .navigationTitle("模糊快录")
+            .keyboardDismissible()
             .onAppear {
                 if draft.targetSheetName.isEmpty {
                     draft.targetSheetName = sheetOptions.first ?? "1月"
