@@ -82,4 +82,47 @@ final class ScheduleCoreTests: XCTestCase {
         XCTAssertTrue(report.contains("总订单：4 单"))
         XCTAssertTrue(report.contains("总额合计：¥13478"))
     }
+
+    func testSmartBookingParser() {
+        let parser = SmartBookingParser()
+
+        // 用户示例：x先生 1/2 12:00 定金100 尾款299
+        let d1 = parser.parse("x先生 1/2 12:00 定金100 尾款299")
+        XCTAssertEqual(d1.customerName, "x先生")
+        XCTAssertEqual(d1.monthNumber, 1)
+        XCTAssertEqual(d1.targetSheetName, "1月")
+        XCTAssertEqual(d1.appointmentDay, "2日")
+        XCTAssertEqual(d1.appointmentTime, "12:00")
+        XCTAssertEqual(d1.deposit, 100)
+        XCTAssertEqual(d1.balance, 299)
+        XCTAssertEqual(d1.totalAmount, 399)
+
+        // 复杂口语化输入 + 已知人员自动识别
+        let d2 = parser.parse(
+            "林小姐 3月15日 下午2点半 婚纱套系 定金2000 尾款3999 13800138001 阿哲 小美 海边外景",
+            knownPhotographers: ["阿哲", "大川"],
+            knownMakeupArtists: ["小美", "琪琪", "安安"]
+        )
+        XCTAssertEqual(d2.customerName, "林小姐")
+        XCTAssertEqual(d2.targetSheetName, "3月")
+        XCTAssertEqual(d2.appointmentDay, "15日")
+        XCTAssertEqual(d2.appointmentTime, "14:30")
+        XCTAssertEqual(d2.contact, "13800138001")
+        XCTAssertEqual(d2.photographer, "阿哲")
+        XCTAssertEqual(d2.makeupArtist, "小美")
+        XCTAssertEqual(d2.totalAmount, 5999)
+        XCTAssertTrue(d2.preRemark.contains("婚纱套系"))
+    }
+
+    func testTencentDocsLinkExtraction() {
+        let client = TencentDocsClient()
+        XCTAssertEqual(
+            client.extractEncodedId(from: "https://docs.qq.com/sheet/DQU52b1R4Y2d0?tab=BB08J2"),
+            "DQU52b1R4Y2d0"
+        )
+        XCTAssertEqual(
+            client.extractEncodedId(from: "【腾讯文档】2027档期 https://docs.qq.com/sheet/DABCDEF12345"),
+            "DABCDEF12345"
+        )
+    }
 }

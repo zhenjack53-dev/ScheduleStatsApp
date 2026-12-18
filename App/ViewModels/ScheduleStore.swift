@@ -10,33 +10,150 @@ final class ScheduleStore: ObservableObject {
     @Published var recentFiles: [URL] = []
     @Published var errorMessage: String? = nil
     @Published var toastMessage: String? = nil
-    @Published var isImporting: Bool = false
 
     // 导航与筛选状态
     @Published var selectedTab: Int = 0
     @Published var filterCriteria: FilterCriteria = FilterCriteria()
 
+    // 腾讯文档云同步状态
+    @Published var tencentConfig: TencentDocsConfig = TencentDocsConfig()
+    @Published var isSyncingCloud: Bool = false
+    @Published var isWritingCloud: Bool = false
+    @Published var isUsingCloudSource: Bool = false
+    @Published var lastSyncedAt: Date? = nil
+
     let analyzer = ScheduleAnalyzer()
     let formatter: ReportFormatter
+    let smartParser = SmartBookingParser()
+    let tencentClient = TencentDocsClient()
 
-    static let supportedTypes: [UTType] = {
-        var types: [UTType] = [.commaSeparatedText]
-        if let xlsx = UTType(filenameExtension: "xlsx") {
-            types.insert(xlsx, at: 0)
-        }
-        return types
-    }()
+    private let tencentConfigKey = "schedule_stats_tencent_docs_config_v1"
 
     init() {
         self.formatter = ReportFormatter(analyzer: analyzer)
+        loadTencentConfig()
         loadRecentFiles()
-        // 启动时自动加载最近一次导入的文件
+        // 启动时：优先加载最近本地文件；若配置了腾讯文档则自动后台同步云文档
         if let latest = recentFiles.first {
             loadLocalFile(latest)
         }
+        if tencentConfig.isConfigured {
+            Task {
+                await syncFromTencentDocs(silentOnError: true)
+            }
+        }
     }
 
-    // MARK: - 导入与历史记录
+    // MARK: - 腾讯文档云同步与写入
+
+    func saveTencentConfig(_ config: TencentDocsConfig) {
+        self.tencentConfig = config
+        if let data = try? JSONEncoder().encode(config) {
+            UserDefaults.standard.set(data, forKey: tencentConfigKey)
+        }
+    }
+
+    func syncFromTencentDocs(silentOnError: Bool = false) async {
+        guard tencentConfig.isConfigured else {
+            if !silentOnError {
+                errorMessage = TencentDocsError.missingConfig.localizedDescription
+            }
+            return
+        }
+        isSyncingCloud = true
+        defer { isSyncingCloud = false }
+
+        do {
+            let result = try await tencentClient.fetchWorkbook(config: tencentConfig, analyzer: analyzer)
+            var updatedConfig = tencentConfig
+            updatedConfig.resolvedFileId = result.fileId
+            saveTencentConfig(updatedConfig)
+
+            self.workbook = result.workbook
+            self.isUsingCloudSource = true
+            self.lastSyncedAt = Date()
+            self.errorMessage = nil
+            showToast("已同步腾讯文档，共 \(result.workbook.records.count) 条订单")
+        } catch {
+            if !silentOnError {
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// 把模糊解析出的订单写入腾讯文档，并自动重新同步刷新统计
+    func submitBookingToTencentDocs(_ draft: ParsedBookingDraft) async -> Bool {
+        guard tencentConfig.isConfigured else {
+            errorMessage = TencentDocsError.missingConfig.localizedDescription
+            return false
+        }
+        isWritingCloud = true
+        defer { isWritingCloud = false }
+
+        do {
+            let writeResult = try await tencentClient.appendBooking(draft, config: tencentConfig)
+            var updatedConfig = tencentConfig
+            updatedConfig.resolvedFileId = writeResult.fileId
+            saveTencentConfig(updatedConfig)
+
+            // 写入后立刻拉取最新云端表格刷新统计
+            if let synced = try? await tencentClient.fetchWorkbook(config: updatedConfig, analyzer: analyzer) {
+                self.workbook = synced.workbook
+                self.isUsingCloudSource = true
+                self.lastSyncedAt = Date()
+            } else {
+                appendLocally(draft, rowNumber: writeResult.rowNumber)
+            }
+
+            showToast("已写入腾讯文档「\(writeResult.sheetTitle)」第 \(writeResult.rowNumber) 行")
+            return true
+        } catch {
+            self.errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    /// 未连接腾讯文档时，也支持先写入当前本地账本（方便试用快录效果）
+    func appendBookingLocally(_ draft: ParsedBookingDraft) {
+        let existingSheetCount = workbook?.records.filter { $0.sheetName == draft.targetSheetName }.count ?? 0
+        appendLocally(draft, rowNumber: existingSheetCount + 2)
+        showToast("已录入本地「\(draft.targetSheetName)」（未连接腾讯文档）")
+    }
+
+    private func appendLocally(_ draft: ParsedBookingDraft, rowNumber: Int) {
+        let sheets = workbook?.sheetNames ?? (1...12).map { "\($0)月" }
+        let existing = workbook?.records ?? []
+        let sheetCount = existing.filter { $0.sheetName == draft.targetSheetName }.count
+        let newRecord = BookingRecord(
+            sheetName: draft.targetSheetName,
+            monthNumber: draft.monthNumber,
+            rowNumber: rowNumber,
+            serialNo: "\(sheetCount + 1)",
+            customerName: draft.customerName,
+            contact: draft.contact,
+            appointmentDay: draft.appointmentDay,
+            appointmentTime: draft.appointmentTime,
+            preRemark: draft.preRemark,
+            deposit: draft.deposit ?? 0,
+            balance: draft.balance ?? 0,
+            totalAmount: draft.totalAmount ?? ((draft.deposit ?? 0) + (draft.balance ?? 0)),
+            hasDepositValue: draft.deposit != nil,
+            hasBalanceValue: draft.balance != nil,
+            hasTotalValue: draft.totalAmount != nil,
+            makeupArtist: draft.makeupArtist,
+            photographer: draft.photographer,
+            postRemark: draft.postRemark
+        )
+        let title = workbook?.fileName ?? "本地档期表"
+        self.workbook = ScheduleWorkbook(
+            fileName: title,
+            importedAt: Date(),
+            sheetNames: sheets.contains(draft.targetSheetName) ? sheets : (sheets + [draft.targetSheetName]),
+            records: existing + [newRecord]
+        )
+    }
+
+    // MARK: - 本地文件导入与历史记录
 
     func importFile(from url: URL) {
         let accessed = url.startAccessingSecurityScopedResource()
@@ -48,6 +165,7 @@ final class ScheduleStore: ObservableObject {
             let savedURL = try copyToInboxStorage(url)
             let parsed = try analyzer.parseFile(at: savedURL)
             self.workbook = parsed
+            self.isUsingCloudSource = false
             self.filterCriteria = FilterCriteria()
             self.errorMessage = nil
             loadRecentFiles()
@@ -61,6 +179,7 @@ final class ScheduleStore: ObservableObject {
         do {
             let parsed = try analyzer.parseFile(at: url)
             self.workbook = parsed
+            self.isUsingCloudSource = false
             self.filterCriteria = FilterCriteria()
             self.errorMessage = nil
         } catch {
@@ -71,7 +190,7 @@ final class ScheduleStore: ObservableObject {
     func deleteRecentFile(_ url: URL) {
         try? FileManager.default.removeItem(at: url)
         loadRecentFiles()
-        if workbook?.fileName == url.lastPathComponent {
+        if !isUsingCloudSource && workbook?.fileName == url.lastPathComponent {
             if let next = recentFiles.first {
                 loadLocalFile(next)
             } else {
@@ -95,6 +214,7 @@ final class ScheduleStore: ObservableObject {
             sheetNames: sheets,
             records: demoRecords
         )
+        self.isUsingCloudSource = false
         self.filterCriteria = FilterCriteria()
         showToast("已加载演示档期数据")
     }
@@ -108,7 +228,7 @@ final class ScheduleStore: ObservableObject {
         c.selectedMakeupArtist = makeupArtist
         c.onlyUnpaidBalance = onlyUnpaid
         self.filterCriteria = c
-        self.selectedTab = 2
+        self.selectedTab = 3
     }
 
     // MARK: - 剪贴板与提示
@@ -123,7 +243,7 @@ final class ScheduleStore: ObservableObject {
             toastMessage = message
         }
         Task {
-            try? await Task.sleep(nanoseconds: 2_300_000_000)
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
             if toastMessage == message {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     toastMessage = nil
@@ -158,11 +278,29 @@ final class ScheduleStore: ObservableObject {
         analyzer.summarize(filteredRecords)
     }
 
+    var knownPhotographers: [String] {
+        guard let wb = workbook else { return [] }
+        return analyzer.allStaffNames(for: wb, role: .photographer)
+    }
+
+    var knownMakeupArtists: [String] {
+        guard let wb = workbook else { return [] }
+        return analyzer.allStaffNames(for: wb, role: .makeupArtist)
+    }
+
     func formatMoney(_ value: Double) -> String {
         analyzer.formatMoney(value)
     }
 
-    // MARK: - 文件存储
+    // MARK: - 持久化存储
+
+    private func loadTencentConfig() {
+        guard let data = UserDefaults.standard.data(forKey: tencentConfigKey),
+              let cfg = try? JSONDecoder().decode(TencentDocsConfig.self, from: data) else {
+            return
+        }
+        self.tencentConfig = cfg
+    }
 
     private var storageDirectory: URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]

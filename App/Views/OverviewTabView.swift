@@ -5,6 +5,7 @@ struct OverviewTabView: View {
     @EnvironmentObject var store: ScheduleStore
     let onImportTap: () -> Void
     let onRecentTap: () -> Void
+    let onCloudSettingsTap: () -> Void
 
     @State private var hideEmptyMonths = false
 
@@ -55,9 +56,27 @@ struct OverviewTabView: View {
                     .listRowBackground(Color.clear)
                 } header: {
                     HStack {
+                        if store.isUsingCloudSource {
+                            Image(systemName: "icloud.fill")
+                                .foregroundColor(.blue)
+                        }
                         Text(store.workbook?.fileName ?? "档期总览")
                         Spacer()
-                        Button("切换表格", action: onRecentTap)
+                        if store.tencentConfig.isConfigured {
+                            Button {
+                                Task { await store.syncFromTencentDocs(silentOnError: false) }
+                            } label: {
+                                if store.isSyncingCloud {
+                                    ProgressView()
+                                        .scaleEffect(0.75)
+                                } else {
+                                    Label("同步云表", systemImage: "arrow.triangle.2.circlepath")
+                                }
+                            }
+                            .font(.caption)
+                            .padding(.trailing, 6)
+                        }
+                        Button("切换来源", action: onRecentTap)
                             .font(.caption)
                     }
                 }
@@ -66,7 +85,7 @@ struct OverviewTabView: View {
                 if !store.allAnomalies.isEmpty {
                     Section {
                         Button {
-                            store.selectedTab = 3
+                            store.selectedTab = 4
                         } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "exclamationmark.triangle.fill")
@@ -156,8 +175,23 @@ struct OverviewTabView: View {
             .navigationTitle("档期总览")
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button(action: onImportTap) {
-                        Label("导入", systemImage: "doc.badge.plus")
+                    Menu {
+                        Button(action: onCloudSettingsTap) {
+                            Label("腾讯文档设置 / 绑定", systemImage: "icloud")
+                        }
+                        if store.tencentConfig.isConfigured {
+                            Button {
+                                Task { await store.syncFromTencentDocs(silentOnError: false) }
+                            } label: {
+                                Label("刷新腾讯文档数据", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                        }
+                        Divider()
+                        Button(action: onImportTap) {
+                            Label("从本机文件导入 (.xlsx/.csv)", systemImage: "doc.badge.plus")
+                        }
+                    } label: {
+                        Label("数据源", systemImage: "icloud.and.arrow.down")
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {

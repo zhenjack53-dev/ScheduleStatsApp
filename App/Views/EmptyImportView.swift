@@ -3,20 +3,21 @@ import SwiftUI
 struct EmptyImportView: View {
     @EnvironmentObject var store: ScheduleStore
     let onImportTap: () -> Void
+    let onCloudTap: () -> Void
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 24) {
+            VStack(spacing: 22) {
                 Spacer()
 
                 Image(systemName: "tablecells.badge.ellipsis")
-                    .font(.system(size: 64))
+                    .font(.system(size: 62))
                     .foregroundStyle(.tint)
 
                 VStack(spacing: 8) {
                     Text("档期自动统计")
                         .font(.title.weight(.bold))
-                    Text("丢入 2027档期.xlsx 或 CSV 表格\n自动统计各月营收、摄影师/化妆师接单与异常尾款")
+                    Text("支持对接腾讯文档在线表格与本地 Excel/CSV\n模糊一句话快录自动写入云文档，实时统计营收与尾款")
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
@@ -24,8 +25,8 @@ struct EmptyImportView: View {
                 .padding(.horizontal, 24)
 
                 VStack(spacing: 12) {
-                    Button(action: onImportTap) {
-                        Label("从文件导入表格 (.xlsx / .csv)", systemImage: "folder.badge.plus")
+                    Button(action: onCloudTap) {
+                        Label("连接腾讯文档在线表格", systemImage: "icloud.and.arrow.down.fill")
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
@@ -33,16 +34,25 @@ struct EmptyImportView: View {
                     .buttonStyle(.borderedProminent)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-                    Button {
-                        store.loadDemoData()
-                    } label: {
-                        Label("先用演示数据体验", systemImage: "sparkles")
-                            .font(.subheadline.weight(.medium))
+                    Button(action: onImportTap) {
+                        Label("从本机文件导入表格 (.xlsx / .csv)", systemImage: "folder.badge.plus")
+                            .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
+                            .padding(.vertical, 13)
                     }
                     .buttonStyle(.bordered)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                    Button {
+                        store.loadDemoData()
+                    } label: {
+                        Label("先用演示数据体验（含模糊快录）", systemImage: "sparkles")
+                            .font(.subheadline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(.accentColor)
                 }
                 .padding(.horizontal, 32)
 
