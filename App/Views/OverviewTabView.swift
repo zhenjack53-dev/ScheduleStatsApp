@@ -8,6 +8,7 @@ struct OverviewTabView: View {
     let onCloudSettingsTap: () -> Void
 
     @State private var hideEmptyMonths = false
+    @AppStorage("app_theme_mode") private var themeModeRaw: String = AppThemeMode.system.rawValue
 
     private var displayedMonths: [MonthStat] {
         hideEmptyMonths
@@ -189,6 +190,13 @@ struct OverviewTabView: View {
                         Divider()
                         Button(action: onImportTap) {
                             Label("从本机文件导入 (.xlsx/.csv)", systemImage: "doc.badge.plus")
+                        }
+                        Divider()
+                        Picker("外观主题", selection: $themeModeRaw) {
+                            ForEach(AppThemeMode.allCases) { mode in
+                                Label(mode.title, systemImage: mode.systemImage)
+                                    .tag(mode.rawValue)
+                            }
                         }
                     } label: {
                         Label("数据源", systemImage: "icloud.and.arrow.down")
