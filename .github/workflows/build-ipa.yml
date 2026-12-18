@@ -36,6 +36,7 @@ jobs:
 
       - name: Build Unsigned iOS App
         run: |
+          set -o pipefail
           xcodebuild build \
             -project ScheduleStats.xcodeproj \
             -scheme ScheduleStats \
@@ -45,7 +46,12 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            AD_HOC_CODE_SIGNING_ALLOWED=YES
+            AD_HOC_CODE_SIGNING_ALLOWED=YES 2>&1 | tee /tmp/xcodebuild.log || {
+              grep -E "error:" /tmp/xcodebuild.log | head -n 15 | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+              exit 1
+            }
 
       - name: Package Unsigned IPA
         run: |

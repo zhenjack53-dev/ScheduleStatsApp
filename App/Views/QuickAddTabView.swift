@@ -173,62 +173,70 @@ struct QuickAddTabView: View {
                 .padding(.bottom, 10)
 
             VStack(spacing: 0) {
-                HStack {
-                    Text("写入月份工作表")
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    Picker("写入月份工作表", selection: $draft.targetSheetName) {
-                        ForEach(sheetOptions, id: \.self) { sheet in
-                            Text(sheet).tag(sheet)
+                Group {
+                    HStack {
+                        Text("写入月份工作表")
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Picker("写入月份工作表", selection: $draft.targetSheetName) {
+                            ForEach(sheetOptions, id: \.self) { sheet in
+                                Text(sheet).tag(sheet)
+                            }
+                        }
+                        .labelsHidden()
+                    }
+                    .padding(.vertical, 10)
+
+                    Divider()
+                    fieldRow("客人姓名", text: $draft.customerName, placeholder: "如 x先生", field: .customerName)
+                    Divider()
+                    fieldRow("联系方式", text: $draft.contact, placeholder: "手机号或微信号", field: .contact)
+                    Divider()
+                    fieldRow("预约日期（日）", text: $draft.appointmentDay, placeholder: "如 2日", field: .appointmentDay)
+                    Divider()
+                    fieldRow("预约时间", text: $draft.appointmentTime, placeholder: "如 12:00", field: .appointmentTime)
+                }
+
+                Group {
+                    Divider()
+                    fieldRow("定金 (¥)", text: $depositText, placeholder: "0", field: .deposit, keyboard: .decimalPad)
+                        .onChange(of: depositText) { _ in recalculateTotalFromDepositAndBalance() }
+                    Divider()
+                    fieldRow("尾款 (¥)", text: $balanceText, placeholder: "0", field: .balance, keyboard: .decimalPad)
+                        .onChange(of: balanceText) { _ in recalculateTotalFromDepositAndBalance() }
+                    Divider()
+                    fieldRow("总额 (¥)", text: $totalText, placeholder: "输入定金和尾款自动计算", field: .total, keyboard: .decimalPad)
+                    Divider()
+                    fieldRow("摄影师", text: $draft.photographer, placeholder: "如 阿哲", field: .photographer)
+                    Divider()
+                    fieldRow("化妆师", text: $draft.makeupArtist, placeholder: "如 小美", field: .makeupArtist)
+                }
+
+                Group {
+                    Divider()
+                    fieldRow("备注（前）", text: $draft.preRemark, placeholder: "套餐/拍摄内容", field: .preRemark)
+                    Divider()
+                    fieldRow("备注（后）", text: $draft.postRemark, placeholder: "补充说明", field: .postRemark)
+                    Divider()
+                    HStack {
+                        Text("尾款状态")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Button {
+                            draft.balanceStatus = (draft.balanceStatus == "已结清") ? "未结清" : "已结清"
+                        } label: {
+                            Text("\(draft.balanceStatus)（点击切换）")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(draft.balanceStatus == "已结清" ? Color.green.opacity(0.15) : Color.red.opacity(0.14))
+                                .foregroundColor(draft.balanceStatus == "已结清" ? .green : .red)
+                                .clipShape(Capsule())
                         }
                     }
-                    .labelsHidden()
+                    .padding(.vertical, 10)
                 }
-                .padding(.vertical, 10)
-
-                Divider()
-                fieldRow("客人姓名", text: $draft.customerName, placeholder: "如 x先生", field: .customerName)
-                Divider()
-                fieldRow("联系方式", text: $draft.contact, placeholder: "手机号或微信号", field: .contact)
-                Divider()
-                fieldRow("预约日期（日）", text: $draft.appointmentDay, placeholder: "如 2日", field: .appointmentDay)
-                Divider()
-                fieldRow("预约时间", text: $draft.appointmentTime, placeholder: "如 12:00", field: .appointmentTime)
-                Divider()
-                fieldRow("定金 (¥)", text: $depositText, placeholder: "0", field: .deposit, keyboard: .decimalPad)
-                    .onChange(of: depositText) { _ in recalculateTotalFromDepositAndBalance() }
-                Divider()
-                fieldRow("尾款 (¥)", text: $balanceText, placeholder: "0", field: .balance, keyboard: .decimalPad)
-                    .onChange(of: balanceText) { _ in recalculateTotalFromDepositAndBalance() }
-                Divider()
-                fieldRow("总额 (¥)", text: $totalText, placeholder: "输入定金和尾款自动计算", field: .total, keyboard: .decimalPad)
-                Divider()
-                fieldRow("摄影师", text: $draft.photographer, placeholder: "如 阿哲", field: .photographer)
-                Divider()
-                fieldRow("化妆师", text: $draft.makeupArtist, placeholder: "如 小美", field: .makeupArtist)
-                Divider()
-                fieldRow("备注（前）", text: $draft.preRemark, placeholder: "套餐/拍摄内容", field: .preRemark)
-                Divider()
-                fieldRow("备注（后）", text: $draft.postRemark, placeholder: "补充说明", field: .postRemark)
-                Divider()
-                HStack {
-                    Text("尾款状态")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    Button {
-                        draft.balanceStatus = (draft.balanceStatus == "已结清") ? "未结清" : "已结清"
-                    } label: {
-                        Text("\(draft.balanceStatus)（点击切换）")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(draft.balanceStatus == "已结清" ? Color.green.opacity(0.15) : Color.red.opacity(0.14))
-                            .foregroundColor(draft.balanceStatus == "已结清" ? .green : .red)
-                            .clipShape(Capsule())
-                    }
-                }
-                .padding(.vertical, 10)
             }
         }
         .padding(14)
