@@ -138,7 +138,7 @@ struct StaffTabView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(isSelected ? Color.accentColor : Color(.secondarySystemGroupedBackground))
-                .foregroundColor(isSelected ? .white : .primary)
+                .foregroundColor(isSelected ? Color(.systemBackground) : .primary)
                 .clipShape(Capsule())
         }
     }

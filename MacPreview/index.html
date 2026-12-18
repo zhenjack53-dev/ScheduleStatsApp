@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>橙月 · 档期统计 (Mac 预览)</title>
+<link rel="icon" href="/icon.png" />
+<style>
+  :root {
+    --bg: #f2f2f7;
+    --card: #ffffff;
+    --card2: #f5f5f7;
+    --text: #111114;
+    --sub: #6e6e73;
+    --border: rgba(0,0,0,0.08);
+    --accent: #111114;
+    --accent-fg: #ffffff;
+    --accent-soft: rgba(17,17,20,0.09);
+    --green: #22a06b;
+    --orange: #e67e22;
+    --red: #e5484d;
+    --indigo: #5b5bd6;
+    --shell-bg: #e5e5ea;
+  }
+  [data-theme="dark"] {
+    --bg: #0f0e14;
+    --card: #1c1a24;
+    --card2: #272433;
+    --text: #f5f5f7;
+    --sub: #9e9ba8;
+    --border: rgba(255,255,255,0.09);
+    --accent: #f5f5f7;
+    --accent-fg: #111114;
+    --accent-soft: rgba(245,245,247,0.14);
+    --shell-bg: #08070b;
+  }
+  * { box-sizing: border-box; -webkit-font-smoothing: antialiased; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif;
+    background: var(--shell-bg); color: var(--text); min-height: 100vh;
+    display: flex; flex-direction: column; align-items: center; padding: 18px 14px;
+  }
+  .topbar {
+    width: 100%; max-width: 960px; display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 14px; gap: 10px; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+  .brand img { width: 34px; height: 34px; border-radius: 9px; box-shadow: 0 4px 12px rgba(0,0,0,0.22); }
+  .toolbar-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .btn {
+    border: 1px solid var(--border); background: var(--card); color: var(--text);
+    padding: 7px 12px; border-radius: 10px; font-size: 13px; font-weight: 500; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px; transition: .15s;
+  }
+  .btn:hover { opacity: .88; }
+  .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
+  .btn.sm { padding: 5px 10px; font-size: 12px; }
+  .phone-frame {
+    width: 410px; max-width: 100%; height: 810px; background: var(--bg);
+    border-radius: 42px; border: 8px solid #1d1c22; box-shadow: 0 24px 60px rgba(0,0,0,0.28);
+    display: flex; flex-direction: column; overflow: hidden; position: relative; transition: width .2s;
+  }
+  .phone-frame.desktop { width: 100%; max-width: 960px; height: 82vh; border-radius: 18px; border-width: 1px; border-color: var(--border); }
+  .app-header {
+    padding: 16px 18px 10px; background: var(--card); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .app-header h1 { margin: 0; font-size: 19px; font-weight: 700; }
+  .app-body { flex: 1; overflow-y: auto; padding: 14px; }
+  .tabbar {
+    display: grid; grid-template-columns: repeat(5, 1fr); background: var(--card);
+    border-top: 1px solid var(--border); padding: 8px 4px 12px;
+  }
+  .tab-btn {
+    border: none; background: transparent; color: var(--sub); font-size: 11px;
+    display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; position: relative;
+  }
+  .tab-btn.active { color: var(--accent); font-weight: 600; }
+  .tab-btn .ico { font-size: 19px; line-height: 1; }
+  .badge {
+    position: absolute; top: -2px; right: 16%; background: var(--red); color: #fff;
+    font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 99px;
+  }
+  .card {
+    background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 12px;
+    border: 1px solid var(--border);
+  }
+  .kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+  .kpi { background: var(--card); border-radius: 13px; padding: 12px; border: 1px solid var(--border); }
+  .kpi .lbl { font-size: 12px; color: var(--sub); }
+  .kpi .val { font-size: 20px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .row { display: flex; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--border); gap: 8px; }
+  .row:last-child { border-bottom: none; }
+  .pill { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .pill.warn { background: rgba(229,72,77,0.14); color: var(--red); }
+  .pill.orange { background: rgba(230,126,34,0.16); color: var(--orange); }
+  .sub { font-size: 12px; color: var(--sub); }
+  input, select, textarea {
+    width: 100%; background: var(--card2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 9px 11px; font-size: 14px; font-family: inherit; outline: none;
+  }
+  input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+  .field-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--border); }
+  .field-row:last-child { border-bottom: none; }
+  .field-row label { font-size: 13px; color: var(--sub); white-space: nowrap; min-width: 96px; }
+  .field-row input, .field-row select { text-align: right; background: transparent; border: none; padding: 4px; }
+  .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 8px; }
+  .chip {
+    white-space: nowrap; font-size: 12px; padding: 5px 11px; border-radius: 99px;
+    background: var(--card); border: 1px solid var(--border); color: var(--text); cursor: pointer;
+  }
+  .chip.active { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
+  .bar-bg { height: 6px; background: var(--card2); border-radius: 99px; overflow: hidden; margin: 6px 0; }
+  .bar-fg { height: 100%; background: var(--accent); border-radius: 99px; }
+  .toast {
+    position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%);
+    background: rgba(24,24,28,0.92); color: #fff; padding: 10px 18px; border-radius: 99px;
+    font-size: 13px; font-weight: 500; box-shadow: 0 8px 24px rgba(0,0,0,0.28); z-index: 99; display: none;
+  }
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: none;
+    align-items: center; justify-content: center; z-index: 50; padding: 16px;
+  }
+  .modal { background: var(--card); width: 100%; max-width: 440px; border-radius: 18px; padding: 18px; border: 1px solid var(--border); }
+  .modal h3 { margin: 0 0 12px; }
+  .modal .fg { margin-bottom: 10px; }
+  .modal .fg label { display: block; font-size: 12px; color: var(--sub); margin-bottom: 4px; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <img src="/icon.png" alt="橙月" />
+      <span>橙月 · Mac 实时预览</span>
+      <span class="pill" id="fileLabel">未加载表格</span>
+    </div>
+    <div class="toolbar-actions">
+      <input type="file" id="fileInput" accept=".xlsx,.csv" style="display:none" />
+      <button class="btn" onclick="document.getElementById('fileInput').click()">📂 导入本机表格</button>
+      <button class="btn" onclick="loadDemo()">✨ 加载测试数据</button>
+      <button class="btn" onclick="openCloudModal()">☁️ 腾讯文档设置</button>
+      <button class="btn" id="layoutBtn" onclick="toggleLayout()">🖥 切换宽屏</button>
+      <select id="themeSelect" class="btn" style="width:auto" onchange="setTheme(this.value)">
+        <option value="system">🌓 跟随系统</option>
+        <option value="light">☀️ 浅色（白）</option>
+        <option value="dark">🌙 深色（黑）</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="phone-frame" id="frame">
+    <div class="app-header">
+      <h1 id="pageTitle">档期总览</h1>
+      <button class="btn sm" id="headerAction" onclick="copyCurrentReport()">📋 复制报告</button>
+    </div>
+    <div class="app-body" id="appBody"></div>
+    <div class="tabbar">
+      <button class="tab-btn active" data-tab="overview" onclick="switchTab('overview')"><span class="ico">📊</span><span>总览</span></button>
+      <button class="tab-btn" data-tab="quick" onclick="switchTab('quick')"><span class="ico">➕</span><span>快录</span></button>
+      <button class="tab-btn" data-tab="staff" onclick="switchTab('staff')"><span class="ico">👥</span><span>人员</span></button>
+      <button class="tab-btn" data-tab="filter" onclick="switchTab('filter')"><span class="ico">🔍</span><span>筛选</span></button>
+      <button class="tab-btn" data-tab="anomaly" onclick="switchTab('anomaly')"><span class="ico">⚠️</span><span>异常</span><span class="badge" id="anomBadge" style="display:none">0</span></button>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="cloudModal">
+    <div class="modal">
+      <h3>☁️ 腾讯文档对接设置</h3>
+      <div class="fg"><label>表格名称</label><input id="tdTitle" placeholder="如 2027档期" /></div>
+      <div class="fg"><label>腾讯文档表格链接或 FileID</label><input id="tdLink" placeholder="https://docs.qq.com/sheet/Dxxx" /></div>
+      <div class="fg"><label>Client-Id</label><input id="tdClientId" /></div>
+      <div class="fg"><label>Open-Id</label><input id="tdOpenId" /></div>
+      <div class="fg"><label>Access-Token</label><input id="tdToken" type="password" /></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+        <button class="btn" onclick="closeCloudModal()">取消</button>
+        <button class="btn primary" onclick="saveAndSyncCloud()">保存并同步云文档</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+const state = {
+  tab: 'overview',
+  wb: null,
+  staffRole: 'photographer',
+  staffMonth: null,
+  filter: { sheet: '', photographer: '', makeup: '', day: '', kw: '', unpaid: false, anom: false },
+  anomType: '',
+  quick: { raw: '', sheet: '1月', name: '', contact: '', day: '', time: '', dep: '', bal: '', tot: '', pg: '', mk: '', pre: '', post: '' },
+  td: JSON.parse(localStorage.getItem('orangemoon_td_cfg') || '{}')
+};
+
+function fmt(v) {
+  const n = Number(v || 0);
+  return Math.abs(n - Math.round(n)) < 0.005 ? String(Math.round(n)) : n.toFixed(2);
+}
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.style.display = 'block';
+  clearTimeout(window._t); window._t = setTimeout(() => el.style.display = 'none', 2500);
+}
+function splitStaff(raw) {
+  return (raw || '').trim().split(/[/、+,，&｜|\s]+/).map(s => s.trim()).filter(Boolean);
+}
+function effTotal(r) { return r.hasTotalValue ? r.totalAmount : (r.deposit + r.balance); }
+function anomaliesFor(r) {
+  const res = [];
+  const tot = effTotal(r);
+  const rem = tot - r.deposit;
+  if ((!r.hasBalanceValue || r.balance <= 0.001) && (rem > 0.01 || r.deposit > 0 || r.totalAmount > 0)) {
+    if (!(r.hasTotalValue && r.totalAmount > 0 && Math.abs(r.deposit - r.totalAmount) <= 0.01)) res.push('未付尾款');
+  }
+  if (r.hasTotalValue ? Math.abs((r.deposit + r.balance) - r.totalAmount) > 0.01 : (r.deposit > 0 || r.balance > 0)) res.push('金额不平');
+  if (!splitStaff(r.photographer).length) res.push('未分配摄影师');
+  if (!splitStaff(r.makeupArtist).length) res.push('未分配化妆师');
+  if (!r.customerName.trim() || !r.appointmentDay.trim()) res.push('信息缺失');
+  return res;
+}
+function summarize(recs) {
+  return recs.reduce((a, r) => ({
+    count: a.count + 1, dep: a.dep + r.deposit, bal: a.bal + r.balance, rev: a.rev + effTotal(r)
+  }), { count: 0, dep: 0, bal: 0, rev: 0 });
+}
+function staffStats(role, sheet) {
+  const recs = (state.wb?.records || []).filter(r => !sheet || r.sheetName === sheet);
+  const map = new Map();
+  const unassigned = [];
+  for (const r of recs) {
+    const names = splitStaff(role === 'photographer' ? r.photographer : r.makeupArtist);
+    if (!names.length) { unassigned.push(r); continue; }
+    const occ = {};
+    names.forEach(n => occ[n] = (occ[n] || 0) + 1);
+    for (const [name, c] of Object.entries(occ)) {
+      const share = c / names.length;
+      const cur = map.get(name) || { name, count: 0, dep: 0, bal: 0, rev: 0, unassigned: false };
+      cur.count += 1; cur.dep += r.deposit * share; cur.bal += r.balance * share; cur.rev += effTotal(r) * share;
+      map.set(name, cur);
+    }
+  }
+  const arr = [...map.values()].sort((a, b) => b.count - a.count || b.rev - a.rev || a.name.localeCompare(b.name));
+  if (unassigned.length) {
+    const s = summarize(unassigned);
+    arr.push({ name: role === 'photographer' ? '未分配摄影师' : '未分配化妆师', ...s, unassigned: true });
+  }
+  return arr;
+}
+function filteredRecords() {
+  const f = state.filter;
+  return (state.wb?.records || []).filter(r => {
+    if (f.sheet && r.sheetName !== f.sheet) return false;
+    if (f.photographer) {
+      const p = splitStaff(r.photographer);
+      if (f.photographer === '__NONE__' ? p.length : !p.includes(f.photographer)) return false;
+    }
+    if (f.makeup) {
+      const m = splitStaff(r.makeupArtist);
+      if (f.makeup === '__NONE__' ? m.length : !m.includes(f.makeup)) return false;
+    }
+    if (f.day && !r.appointmentDay.includes(f.day.trim())) return false;
+    if (f.kw) {
+      const h = [r.customerName, r.contact, r.preRemark, r.postRemark, r.photographer, r.makeupArtist, r.sheetName].join(' ').toLowerCase();
+      if (!h.includes(f.kw.trim().toLowerCase())) return false;
+    }
+    const a = anomaliesFor(r);
+    if (f.unpaid && !a.includes('未付尾款')) return false;
+    if (f.anom && !a.length) return false;
+    return true;
+  });
+}
+
+// 模糊解析（与 Swift SmartBookingParser 对齐）
+function parseFuzzy(input) {
+  let w = input.replace(/：/g, ':').replace(/[，,；;\n]/g, ' ');
+  const d = { sheet: '1月', name: '', contact: '', day: '', time: '', dep: '', bal: '', tot: '', pg: '', mk: '', pre: '', post: '' };
+  let m = w.match(/(?<!\d)(1[3-9]\d{9})(?!\d)/);
+  if (m) { d.contact = m[1]; w = w.replace(m[0], ' '); }
+  m = w.match(/(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);
+  if (m) { d.time = `${m[1].padStart(2,'0')}:${m[2]}`; w = w.replace(m[0], ' '); }
+  else if ((m = w.match(/(上午|早上|中午|下午|晚上|晚)?\s*(\d{1,2})\s*点\s*(半|(\d{1,2})\s*分?)?/))) {
+    let h = parseInt(m[2], 10);
+    if (['下午','晚上','晚'].includes(m[1]) && h >= 1 && h <= 11) h += 12;
+    const mm = m[3] === '半' ? 30 : (m[4] ? parseInt(m[4], 10) : 0);
+    d.time = `${String(h).padStart(2,'0')}:${String(mm).padStart(2,'0')}`;
+    w = w.replace(m[0], ' ');
+  }
+  let mon = null;
+  if ((m = w.match(/(?:\d{4}[/\-.年])?\s*(1[0-2]|0?[1-9])\s*月\s*(3[01]|[12]\d|0?[1-9])\s*[日号]?/))) {
+    mon = parseInt(m[1], 10); d.day = `${parseInt(m[2],10)}日`; w = w.replace(m[0], ' ');
+  } else if ((m = w.match(/(?<!\d)(?:\d{4}[/\-.])?(1[0-2]|0?[1-9])[/\-](3[01]|[12]\d|0?[1-9])(?!\d)/))) {
+    mon = parseInt(m[1], 10); d.day = `${parseInt(m[2],10)}日`; w = w.replace(m[0], ' ');
+  } else if ((m = w.match(/(?<!\d)(1[0-2]|0?[1-9])\.(3[01]|[12]\d|0?[1-9])(?!\d)/))) {
+    mon = parseInt(m[1], 10); d.day = `${parseInt(m[2],10)}日`; w = w.replace(m[0], ' ');
+  }
+  d.sheet = mon ? `${mon}月` : ((state.wb?.sheetNames || ['1月'])[0]);
+  if ((m = w.match(/(?:定金|订金|定)[:\s¥￥]*(\d+(?:\.\d+)?)\s*元?/))) { d.dep = m[1]; w = w.replace(m[0], ' '); }
+  if ((m = w.match(/(?:尾款|余款|尾)[:\s¥￥]*(\d+(?:\.\d+)?)\s*元?/))) { d.bal = m[1]; w = w.replace(m[0], ' '); }
+  if ((m = w.match(/(?:总额|总价|合计|总计|共|总)[:\s¥￥]*(\d+(?:\.\d+)?)\s*元?/))) { d.tot = m[1]; w = w.replace(m[0], ' '); }
+  if (!d.tot && (d.dep || d.bal)) d.tot = fmt((parseFloat(d.dep)||0) + (parseFloat(d.bal)||0));
+  if ((m = w.match(/(?:摄影师|摄影|摄)[:\s]*([^\s]+)/))) { d.pg = m[1]; w = w.replace(m[0], ' '); }
+  if ((m = w.match(/(?:化妆师|化妆|妆)[:\s]*([^\s]+)/))) { d.mk = m[1]; w = w.replace(m[0], ' '); }
+  const knownP = [...new Set((state.wb?.records || []).flatMap(r => splitStaff(r.photographer)))];
+  const knownM = [...new Set((state.wb?.records || []).flatMap(r => splitStaff(r.makeupArtist)))];
+  if (!d.pg) { const hits = knownP.filter(n => w.includes(n)); if (hits.length) { d.pg = hits.join('/'); hits.forEach(n => w = w.replace(n, ' ')); } }
+  if (!d.mk) { const hits = knownM.filter(n => w.includes(n)); if (hits.length) { d.mk = hits.join('/'); hits.forEach(n => w = w.replace(n, ' ')); } }
+  if ((m = w.match(/([A-Za-z\u4e00-\u9fa5]{1,6}(?:先生|小姐|女士|同学|老师|总|哥|姐|夫妻|一家))/))) { d.name = m[1]; w = w.replace(m[0], ' '); }
+  const rest = w.trim().split(/\s+/).filter(Boolean);
+  if (!d.name && rest.length) d.name = rest.shift();
+  d.pre = rest.join(' ');
+  return d;
+}
+
+function render() {
+  const titles = { overview: '档期总览', quick: '模糊快录', staff: '人员统计', filter: '组合筛选', anomaly: '异常与尾款提醒' };
+  document.getElementById('pageTitle').textContent = titles[state.tab];
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
+  const allAnom = (state.wb?.records || []).filter(r => anomaliesFor(r).length > 0);
+  const badge = document.getElementById('anomBadge');
+  badge.style.display = allAnom.length ? 'inline-block' : 'none';
+  badge.textContent = allAnom.length;
+  document.getElementById('fileLabel').textContent = state.wb ? `${state.wb.fileName} (${state.wb.records.length}单)` : '未加载表格';
+  document.getElementById('headerAction').style.display = state.tab === 'quick' ? 'none' : 'inline-flex';
+
+  const body = document.getElementById('appBody');
+  if (!state.wb && state.tab !== 'quick') {
+    body.innerHTML = `<div class="card" style="text-align:center;padding:36px 18px">
+      <img src="/icon.png" style="width:74px;height:74px;border-radius:18px;margin-bottom:12px" />
+      <h2 style="margin:6px 0">橙月 · 档期统计</h2>
+      <p class="sub">点击顶部「加载测试数据」「导入本机表格」或「腾讯文档设置」开始</p>
+      <div style="display:flex;gap:8px;justify-content:center;margin-top:16px">
+        <button class="btn primary" onclick="loadDemo()">✨ 加载测试数据</button>
+        <button class="btn" onclick="openCloudModal()">☁️ 连接腾讯文档</button>
+      </div></div>`;
+    return;
+  }
+
+  if (state.tab === 'overview') {
+    const tot = summarize(state.wb.records);
+    const monthsHtml = state.wb.sheetNames.map(s => {
+      const recs = state.wb.records.filter(r => r.sheetName === s);
+      const ms = summarize(recs);
+      const ac = recs.filter(r => anomaliesFor(r).length).length;
+      return `<div class="row" style="cursor:pointer" onclick="state.filter.sheet='${s}';switchTab('filter')">
+        <div><strong>${s}</strong> <span class="pill">${ms.count}单</span> ${ac ? `<span class="pill orange">${ac}异常</span>` : ''}
+          <div class="sub">定金 ¥${fmt(ms.dep)} · 尾款 ¥${fmt(ms.bal)}</div></div>
+        <div style="text-align:right"><strong>¥${fmt(ms.rev)}</strong><div class="sub" style="color:var(--accent)">查看明细</div></div>
+      </div>`;
+    }).join('');
+    body.innerHTML = `
+      <div class="kpi-grid">
+        <div class="kpi"><div class="lbl">全年总单数</div><div class="val" style="color:var(--accent)">${tot.count} 单</div></div>
+        <div class="kpi"><div class="lbl">全年总额合计</div><div class="val" style="color:var(--green)">¥${fmt(tot.rev)}</div></div>
+        <div class="kpi"><div class="lbl">定金合计</div><div class="val" style="color:var(--indigo)">¥${fmt(tot.dep)}</div></div>
+        <div class="kpi"><div class="lbl">尾款合计</div><div class="val" style="color:var(--orange)">¥${fmt(tot.bal)}</div></div>
+      </div>
+      ${allAnom.length ? `<div class="card" style="cursor:pointer" onclick="switchTab('anomaly')">⚠️ <strong>发现 ${allAnom.length} 条异常 / 待收尾款订单</strong><div class="sub">点击查看未付尾款、金额不平或未分配人员</div></div>` : ''}
+      <div class="card"><div class="sub" style="margin-bottom:6px;font-weight:600">各月统计</div>${monthsHtml}</div>`;
+  } else if (state.tab === 'quick') {
+    const q = state.quick;
+    const sheets = state.wb?.sheetNames || Array.from({length:12}, (_,i)=>`${i+1}月`);
+    const tdReady = state.td.clientId && state.td.accessToken && state.td.openId && (state.td.documentInput || state.td.resolvedFileId);
+    body.innerHTML = `
+      <div class="card" style="display:flex;align-items:center;justify-content:space-between">
+        <div><strong>${tdReady ? '☁️ 已绑定：' + (state.td.displayTitle || '腾讯文档') : '尚未绑定腾讯文档'}</strong>
+          <div class="sub">${tdReady ? '提交后将自动以 11 号统一字体写入目标月份下一空行' : '可先体验本地快录，或点右侧配置腾讯文档'}</div></div>
+        <button class="btn sm" onclick="openCloudModal()">设置</button>
+      </div>
+      <div class="card">
+        <div class="sub" style="margin-bottom:6px;font-weight:600">模糊输入（实时自动识别）</div>
+        <textarea id="qRaw" rows="3" placeholder="例如：x先生 1/2 12:00 定金100 尾款299" oninput="onFuzzyInput(this.value)">${q.raw}</textarea>
+        <div class="chips" style="margin-top:8px">
+          <button class="chip" onclick="useEx('x先生 1/2 12:00 定金100 尾款299')">试：x先生 1/2 12:00 定金100 尾款299</button>
+          <button class="chip" onclick="useEx('林小姐 3月15日 下午2点半 婚纱套系 定金2000 尾款3999 阿哲 小美')">试：林小姐 3月15日...</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="sub" style="margin-bottom:6px;font-weight:600">识别结果（输入定金/尾款自动算总额）</div>
+        <div class="field-row"><label>写入月份</label><select onchange="state.quick.sheet=this.value">${sheets.map(s=>`<option ${q.sheet===s?'selected':''}>${s}</option>`).join('')}</select></div>
+        <div class="field-row"><label>客人姓名</label><input id="qName" value="${q.name}" oninput="state.quick.name=this.value" /></div>
+        <div class="field-row"><label>联系方式</label><input id="qContact" value="${q.contact}" oninput="state.quick.contact=this.value" /></div>
+        <div class="field-row"><label>预约日期</label><input id="qDay" value="${q.day}" oninput="state.quick.day=this.value" /></div>
+        <div class="field-row"><label>预约时间</label><input id="qTime" value="${q.time}" oninput="state.quick.time=this.value" /></div>
+        <div class="field-row"><label>定金 (¥)</label><input id="qDep" value="${q.dep}" oninput="state.quick.dep=this.value;recalcTot()" /></div>
+        <div class="field-row"><label>尾款 (¥)</label><input id="qBal" value="${q.bal}" oninput="state.quick.bal=this.value;recalcTot()" /></div>
+        <div class="field-row"><label>总额 (¥)</label><input id="qTot" value="${q.tot}" oninput="state.quick.tot=this.value" placeholder="自动=定金+尾款" /></div>
+        <div class="field-row"><label>摄影师</label><input id="qPg" value="${q.pg}" oninput="state.quick.pg=this.value" /></div>
+        <div class="field-row"><label>化妆师</label><input id="qMk" value="${q.mk}" oninput="state.quick.mk=this.value" /></div>
+        <div class="field-row"><label>备注</label><input id="qPre" value="${q.pre}" oninput="state.quick.pre=this.value" /></div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        ${tdReady ? `<button class="btn primary" style="justify-content:center;padding:12px" onclick="submitToCloud()">☁️ 一键写入腾讯文档（${q.sheet}）</button>` : ''}
+        <button class="btn" style="justify-content:center;padding:11px" onclick="submitLocally()">💾 写入当前本地账本预览</button>
+      </div>`;
+  } else if (state.tab === 'staff') {
+    const stats = staffStats(state.staffRole, state.staffMonth);
+    const maxC = Math.max(1, ...stats.map(s => s.count));
+    const chips = [null, ...state.wb.sheetNames].map(m => `<button class="chip ${state.staffMonth===m?'active':''}" onclick="state.staffMonth=${m?`'${m}'`:'null'};render()">${m||'全年'}</button>`).join('');
+    body.innerHTML = `
+      <div style="display:flex;gap:8px;margin-bottom:10px">
+        <button class="btn ${state.staffRole==='photographer'?'primary':''}" style="flex:1;justify-content:center" onclick="state.staffRole='photographer';render()">📷 摄影师</button>
+        <button class="btn ${state.staffRole==='makeup'?'primary':''}" style="flex:1;justify-content:center" onclick="state.staffRole='makeup';render()">💄 化妆师</button>
+      </div>
+      <div class="chips">${chips}</div>
+      <div class="card">${stats.map((s,i)=>`
+        <div style="padding:8px 0;border-bottom:1px solid var(--border)">
+          <div style="display:flex;justify-content:space-between"><strong>${i+1}. ${s.name}</strong><strong style="color:var(--accent)">${s.count} 单</strong></div>
+          <div class="bar-bg"><div class="bar-fg" style="width:${Math.max(5, s.count/maxC*100)}%"></div></div>
+          <div class="sub" style="display:flex;justify-content:space-between"><span>定金 ¥${fmt(s.dep)} · 尾款 ¥${fmt(s.bal)}</span><strong>总额 ¥${fmt(s.rev)}</strong></div>
+        </div>`).join('') || '<div class="sub">暂无数据</div>'}</div>`;
+  } else if (state.tab === 'filter') {
+    const recs = filteredRecords();
+    const s = summarize(recs);
+    const ps = [...new Set(state.wb.records.flatMap(r => splitStaff(r.photographer)))].sort();
+    const ms = [...new Set(state.wb.records.flatMap(r => splitStaff(r.makeupArtist)))].sort();
+    body.innerHTML = `
+      <div class="card">
+        <div class="field-row"><label>月份</label><select onchange="state.filter.sheet=this.value;render()"><option value="">全部月份</option>${state.wb.sheetNames.map(x=>`<option ${state.filter.sheet===x?'selected':''}>${x}</option>`).join('')}</select></div>
+        <div class="field-row"><label>摄影师</label><select onchange="state.filter.photographer=this.value;render()"><option value="">全部</option><option value="__NONE__" ${state.filter.photographer==='__NONE__'?'selected':''}>未分配</option>${ps.map(x=>`<option ${state.filter.photographer===x?'selected':''}>${x}</option>`).join('')}</select></div>
+        <div class="field-row"><label>化妆师</label><select onchange="state.filter.makeup=this.value;render()"><option value="">全部</option><option value="__NONE__" ${state.filter.makeup==='__NONE__'?'selected':''}>未分配</option>${ms.map(x=>`<option ${state.filter.makeup===x?'selected':''}>${x}</option>`).join('')}</select></div>
+        <div class="field-row"><label>关键词</label><input value="${state.filter.kw}" placeholder="姓名/备注/电话" oninput="state.filter.kw=this.value;render()" /></div>
+        <div style="display:flex;gap:12px;margin-top:8px;font-size:13px">
+          <label><input type="checkbox" style="width:auto" ${state.filter.unpaid?'checked':''} onchange="state.filter.unpaid=this.checked;render()" /> 仅未付尾款</label>
+          <label><input type="checkbox" style="width:auto" ${state.filter.anom?'checked':''} onchange="state.filter.anom=this.checked;render()" /> 仅异常</label>
+        </div>
+      </div>
+      <div class="card" style="display:flex;justify-content:space-between;text-align:center;font-size:12px">
+        <div><div class="sub">匹配</div><strong>${s.count}单</strong></div>
+        <div><div class="sub">定金</div><strong>¥${fmt(s.dep)}</strong></div>
+        <div><div class="sub">尾款</div><strong>¥${fmt(s.bal)}</strong></div>
+        <div><div class="sub">总额</div><strong style="color:var(--green)">¥${fmt(s.rev)}</strong></div>
+      </div>
+      <div class="card">${recs.slice(0, 100).map(renderRecordRow).join('') || '<div class="sub">没有符合条件的订单</div>'}</div>`;
+  } else if (state.tab === 'anomaly') {
+    const types = ['', '未付尾款', '金额不平', '未分配摄影师', '未分配化妆师', '信息缺失'];
+    const items = allAnom.filter(r => !state.anomType || anomaliesFor(r).includes(state.anomType));
+    body.innerHTML = `
+      <div class="chips">${types.map(t => `<button class="chip ${state.anomType===t?'active':''}" onclick="state.anomType='${t}';render()">${t||'全部'} (${t?allAnom.filter(r=>anomaliesFor(r).includes(t)).length:allAnom.length})</button>`).join('')}</div>
+      <div class="card">${items.map(renderRecordRow).join('') || '<div class="sub">没有异常订单</div>'}</div>`;
+  }
+}
+
+function renderRecordRow(r) {
+  const anoms = anomaliesFor(r);
+  return `<div class="row" style="flex-direction:column;align-items:stretch">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div><span class="pill">${r.sheetName} ${r.appointmentDay} ${r.appointmentTime}</span> <strong>${r.customerName||'(未填)'}</strong></div>
+      <strong>¥${fmt(effTotal(r))}</strong>
+    </div>
+    <div class="sub" style="display:flex;justify-content:space-between">
+      <span>定 ¥${fmt(r.deposit)} · 尾 ¥${fmt(r.balance)}</span>
+      <span>${r.photographer?'摄:'+r.photographer:''} ${r.makeupArtist?'妆:'+r.makeupArtist:''}</span>
+    </div>
+    ${anoms.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap">${anoms.map(a=>`<span class="pill warn">${a}</span>`).join('')}</div>` : ''}
+    ${r.preRemark || r.postRemark ? `<div class="sub">备注：${[r.preRemark, r.postRemark].filter(Boolean).join(' | ')}</div>` : ''}
+  </div>`;
+}
+
+function onFuzzyInput(val) {
+  state.quick.raw = val;
+  const p = parseFuzzy(val);
+  Object.assign(state.quick, p);
+  document.getElementById('qName').value = p.name;
+  document.getElementById('qContact').value = p.contact;
+  document.getElementById('qDay').value = p.day;
+  document.getElementById('qTime').value = p.time;
+  document.getElementById('qDep').value = p.dep;
+  document.getElementById('qBal').value = p.bal;
+  document.getElementById('qTot').value = p.tot;
+  document.getElementById('qPg').value = p.pg;
+  document.getElementById('qMk').value = p.mk;
+  document.getElementById('qPre').value = p.pre;
+}
+function useEx(text) { document.getElementById('qRaw').value = text; onFuzzyInput(text); }
+function recalcTot() {
+  const d = parseFloat(state.quick.dep), b = parseFloat(state.quick.bal);
+  if (!isNaN(d) || !isNaN(b)) {
+    state.quick.tot = fmt((isNaN(d)?0:d) + (isNaN(b)?0:b));
+    document.getElementById('qTot').value = state.quick.tot;
+  }
+}
+function submitLocally() {
+  if (!state.wb) state.wb = { fileName: '本地档期表', sheetNames: Array.from({length:12},(_,i)=>`${i+1}月`), records: [] };
+  const q = state.quick;
+  const dep = parseFloat(q.dep) || 0, bal = parseFloat(q.bal) || 0, tot = parseFloat(q.tot) || (dep + bal);
+  state.wb.records.push({
+    id: String(Date.now()), sheetName: q.sheet, rowNumber: state.wb.records.length + 2, serialNo: '',
+    customerName: q.name, contact: q.contact, appointmentDay: q.day, appointmentTime: q.time,
+    preRemark: q.pre, deposit: dep, balance: bal, totalAmount: tot,
+    hasDepositValue: !!q.dep, hasBalanceValue: !!q.bal, hasTotalValue: !!q.tot,
+    makeupArtist: q.mk, photographer: q.pg, postRemark: q.post
+  });
+  state.quick = { raw:'', sheet: q.sheet, name:'', contact:'', day:'', time:'', dep:'', bal:'', tot:'', pg:'', mk:'', pre:'', post:'' };
+  toast(`已录入本地「${q.sheet}」`); render();
+}
+async function submitToCloud() {
+  const q = state.quick;
+  try {
+    const r = await fetch('/api/tencent/append', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ config: state.td, draft: {
+        targetSheetName: q.sheet, customerName: q.name, contact: q.contact, appointmentDay: q.day,
+        appointmentTime: q.time, preRemark: q.pre, deposit: q.dep, balance: q.bal, totalAmount: q.tot,
+        makeupArtist: q.mk, photographer: q.pg, postRemark: q.post
+      }})
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || '写入失败');
+    toast(`已写入腾讯文档「${d.sheetTitle}」第 ${d.rowNumber} 行`);
+    await syncCloud(true);
+  } catch (e) { toast('失败：' + e.message); }
+}
+
+function switchTab(t) { state.tab = t; render(); }
+function toggleLayout() {
+  const f = document.getElementById('frame');
+  f.classList.toggle('desktop');
+  document.getElementById('layoutBtn').textContent = f.classList.contains('desktop') ? '📱 切换手机框' : '🖥 切换宽屏';
+}
+function setTheme(mode) {
+  localStorage.setItem('orangemoon_theme', mode);
+  if (mode === 'system') {
+    const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  } else {
+    document.documentElement.setAttribute('data-theme', mode);
+  }
+}
+function openCloudModal() {
+  document.getElementById('tdTitle').value = state.td.displayTitle || '2027档期';
+  document.getElementById('tdLink').value = state.td.documentInput || '';
+  document.getElementById('tdClientId').value = state.td.clientId || '';
+  document.getElementById('tdOpenId').value = state.td.openId || '';
+  document.getElementById('tdToken').value = state.td.accessToken || '';
+  document.getElementById('cloudModal').style.display = 'flex';
+}
+function closeCloudModal() { document.getElementById('cloudModal').style.display = 'none'; }
+async function saveAndSyncCloud() {
+  state.td = {
+    displayTitle: document.getElementById('tdTitle').value.trim() || '腾讯文档档期表',
+    documentInput: document.getElementById('tdLink').value.trim(),
+    clientId: document.getElementById('tdClientId').value.trim(),
+    openId: document.getElementById('tdOpenId').value.trim(),
+    accessToken: document.getElementById('tdToken').value.trim(),
+  };
+  localStorage.setItem('orangemoon_td_cfg', JSON.stringify(state.td));
+  closeCloudModal();
+  await syncCloud(false);
+}
+async function syncCloud(silent) {
+  try {
+    const r = await fetch('/api/tencent/sync', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(state.td) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || '同步失败');
+    state.wb = d.workbook;
+    if (!silent) toast(`已同步腾讯文档，共 ${state.wb.records.length} 条订单`);
+    render();
+  } catch (e) { toast('同步失败：' + e.message); }
+}
+async function loadDemo() {
+  const r = await fetch('/api/load-demo');
+  const d = await r.json();
+  if (r.ok) { state.wb = d; toast(`已加载 ${d.fileName}（${d.records.length} 单）`); render(); }
+  else toast(d.error || '加载失败');
+}
+function copyCurrentReport() {
+  if (!state.wb) return;
+  const s = summarize(state.wb.records);
+  const txt = `【${state.wb.fileName} 统计】\n总订单：${s.count}单 | 定金 ¥${fmt(s.dep)} | 尾款 ¥${fmt(s.bal)} | 总额 ¥${fmt(s.rev)}`;
+  navigator.clipboard.writeText(txt).then(() => toast('已复制微信汇总报告'));
+}
+
+document.getElementById('fileInput').addEventListener('change', async (e) => {
+  const file = e.target.files[0]; if (!file) return;
+  const buf = await file.arrayBuffer();
+  const r = await fetch('/api/parse-file', { method: 'POST', headers: { 'X-File-Name': encodeURIComponent(file.name) }, body: buf });
+  const d = await r.json();
+  if (r.ok) { state.wb = d; toast(`已导入 ${d.fileName}（${d.records.length} 单）`); render(); }
+  else toast(d.error || '导入失败');
+});
+
+const savedTheme = localStorage.getItem('orangemoon_theme') || 'system';
+document.getElementById('themeSelect').value = savedTheme;
+setTheme(savedTheme);
+loadDemo();
+</script>
+</body>
+</html>

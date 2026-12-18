@@ -244,6 +244,7 @@ struct QuickAddTabView: View {
                         }
                         Spacer()
                     }
+                    .foregroundStyle(Color(.systemBackground))
                     .padding(.vertical, 14)
                 }
                 .buttonStyle(.borderedProminent)
@@ -258,6 +259,7 @@ struct QuickAddTabView: View {
                             .fontWeight(.semibold)
                         Spacer()
                     }
+                    .foregroundStyle(Color(.systemBackground))
                     .padding(.vertical, 14)
                 }
                 .buttonStyle(.borderedProminent)

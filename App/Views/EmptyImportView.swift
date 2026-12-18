@@ -28,6 +28,7 @@ struct EmptyImportView: View {
                     Button(action: onCloudTap) {
                         Label("连接腾讯文档在线表格", systemImage: "icloud.and.arrow.down.fill")
                             .font(.headline)
+                            .foregroundStyle(Color(.systemBackground))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
                     }
