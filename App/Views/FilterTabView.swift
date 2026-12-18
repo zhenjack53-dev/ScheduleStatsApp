@@ -189,7 +189,7 @@ struct FilterTabView: View {
                 }
             }
             .sheet(item: $editingRecord) { rec in
-                EditBookingSheet(record: rec, formatMoney: store.formatMoney)
+                EditBookingSheet(record: rec, formatMoney: { store.formatMoney($0) })
             }
         }
     }

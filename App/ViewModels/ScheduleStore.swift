@@ -15,7 +15,7 @@ final class ScheduleStore: ObservableObject {
     @Published var selectedTab: Int = 0
     @Published var filterCriteria: FilterCriteria = ScheduleStore.makeTodayCriteria()
 
-    static func makeTodayCriteria(availableSheets: [String]? = nil) -> FilterCriteria {
+    nonisolated static func makeTodayCriteria(availableSheets: [String]? = nil) -> FilterCriteria {
         let now = Date()
         let cal = Calendar.current
         let month = cal.component(.month, from: now)

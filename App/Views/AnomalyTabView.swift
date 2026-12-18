@@ -80,7 +80,7 @@ struct AnomalyTabView: View {
             }
             .navigationTitle("异常与尾款提醒")
             .sheet(item: $editingRecord) { rec in
-                EditBookingSheet(record: rec, formatMoney: store.formatMoney)
+                EditBookingSheet(record: rec, formatMoney: { store.formatMoney($0) })
             }
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
