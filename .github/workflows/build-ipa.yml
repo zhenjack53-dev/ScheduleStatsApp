@@ -1,4 +1,4 @@
-name: Build Unsigned iOS IPA
+name: Build iOS IPA & Native macOS DMG
 
 on:
   push:
@@ -62,4 +62,45 @@ jobs:
         with:
           name: ScheduleStats-unsigned-ipa
           path: build/ScheduleStats-unsigned.ipa
+          retention-days: 30
+
+      - name: Build Native macOS App (Mac Catalyst Universal)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ScheduleStats.xcodeproj \
+            -scheme ScheduleStats \
+            -configuration Release \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            -derivedDataPath build/DerivedDataMac \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" 2>&1 | tee /tmp/xcodebuild-mac.log || {
+              grep -E "error:" /tmp/xcodebuild-mac.log | head -n 15 | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+              exit 1
+            }
+
+      - name: Package Native macOS DMG
+        run: |
+          mkdir -p build/mac_dmg_stage
+          cp -R build/DerivedDataMac/Build/Products/Release-maccatalyst/ScheduleStats.app "build/mac_dmg_stage/橙月.app"
+          if [ -f App/MacAppIcon.icns ]; then
+            cp App/MacAppIcon.icns "build/mac_dmg_stage/橙月.app/Contents/Resources/AppIcon.icns"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile AppIcon" "build/mac_dmg_stage/橙月.app/Contents/Info.plist" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "build/mac_dmg_stage/橙月.app/Contents/Info.plist"
+          fi
+          codesign --force --deep --sign - "build/mac_dmg_stage/橙月.app"
+          ln -s /Applications build/mac_dmg_stage/Applications
+          hdiutil create -volname "橙月" -srcfolder build/mac_dmg_stage -ov -format UDZO build/OrangeMoon-Native-macOS.dmg
+          ls -lh build/OrangeMoon-Native-macOS.dmg
+
+      - name: Upload Native macOS DMG Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrangeMoon-Native-macOS-dmg
+          path: build/OrangeMoon-Native-macOS.dmg
           retention-days: 30
