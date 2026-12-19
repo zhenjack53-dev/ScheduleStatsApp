@@ -6,6 +6,8 @@ struct ContentView: View {
     @State private var showDocumentPicker = false
     @State private var showRecentFilesSheet = false
     @State private var showCloudSettings = false
+    @State private var showAIAssistant = false
+    @State private var showAISettings = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -19,14 +21,20 @@ struct ContentView: View {
                     OverviewTabView(
                         onImportTap: { showDocumentPicker = true },
                         onRecentTap: { showRecentFilesSheet = true },
-                        onCloudSettingsTap: { showCloudSettings = true }
+                        onCloudSettingsTap: { showCloudSettings = true },
+                        onAIAssistantTap: { showAIAssistant = true },
+                        onAISettingsTap: { showAISettings = true }
                     )
                     .tabItem {
                         Label("总览", systemImage: "chart.pie.fill")
                     }
                     .tag(0)
 
-                    QuickAddTabView(onOpenCloudSettings: { showCloudSettings = true })
+                    QuickAddTabView(
+                        onOpenCloudSettings: { showCloudSettings = true },
+                        onOpenAIAssistant: { showAIAssistant = true },
+                        onOpenAISettings: { showAISettings = true }
+                    )
                         .tabItem {
                             Label("快录", systemImage: "plus.circle.fill")
                         }
@@ -67,6 +75,12 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showCloudSettings) {
             TencentDocsSettingsSheet()
+        }
+        .sheet(isPresented: $showAIAssistant) {
+            AIAssistantSheet()
+        }
+        .sheet(isPresented: $showAISettings) {
+            AISettingsSheet()
         }
         .sheet(isPresented: $showRecentFilesSheet) {
             RecentFilesSheet(

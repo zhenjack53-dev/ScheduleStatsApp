@@ -38,17 +38,25 @@ final class ScheduleStore: ObservableObject {
     @Published var isUsingCloudSource: Bool = false
     @Published var lastSyncedAt: Date? = nil
 
+    // AI 大模型配置与对话状态
+    @Published var aiConfig: AIConfig = AIConfig()
+    @Published var aiMessages: [AIChatMessage] = []
+    @Published var isAISending: Bool = false
+
     let analyzer = ScheduleAnalyzer()
     let formatter: ReportFormatter
     let smartParser = SmartBookingParser()
     let tencentClient = TencentDocsClient()
+    let aiClient = AIClient()
 
     private let tencentConfigKey = "schedule_stats_tencent_docs_config_v1"
+    private let aiConfigKey = "schedule_stats_ai_config_v1"
     private var hasInitializedFilter = false
 
     init() {
         self.formatter = ReportFormatter(analyzer: analyzer)
         loadTencentConfig()
+        loadAIConfig()
         loadRecentFiles()
         // 启动时：优先加载最近本地文件；若配置了腾讯文档则自动后台同步云文档
         if let latest = recentFiles.first {
@@ -68,6 +76,74 @@ final class ScheduleStore: ObservableObject {
         if let data = try? JSONEncoder().encode(config) {
             UserDefaults.standard.set(data, forKey: tencentConfigKey)
         }
+    }
+
+    // MARK: - AI 大模型配置与调用
+
+    func saveAIConfig(_ config: AIConfig) {
+        self.aiConfig = config
+        if let data = try? JSONEncoder().encode(config) {
+            UserDefaults.standard.set(data, forKey: aiConfigKey)
+        }
+    }
+
+    private func loadAIConfig() {
+        guard let data = UserDefaults.standard.data(forKey: aiConfigKey),
+              let cfg = try? JSONDecoder().decode(AIConfig.self, from: data) else {
+            return
+        }
+        self.aiConfig = cfg
+    }
+
+    func testAIConnection(config: AIConfig) async -> Result<String, Error> {
+        do {
+            let reply = try await aiClient.testConnection(config: config)
+            return .success(reply)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func aiParseText(_ rawText: String) async throws -> [ParsedBookingDraft] {
+        try await aiClient.parseBookingText(
+            config: aiConfig,
+            rawText: rawText,
+            knownPhotographers: knownPhotographers,
+            knownMakeupArtists: knownMakeupArtists
+        )
+    }
+
+    func aiParseImageDataURL(_ dataURL: String) async throws -> [ParsedBookingDraft] {
+        try await aiClient.parseBookingImage(
+            config: aiConfig,
+            imageDataURL: dataURL,
+            knownPhotographers: knownPhotographers,
+            knownMakeupArtists: knownMakeupArtists
+        )
+    }
+
+    func sendAIChat(_ question: String) async {
+        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, !isAISending else { return }
+        let history = aiMessages
+        aiMessages.append(AIChatMessage(role: "user", content: q))
+        isAISending = true
+        defer { isAISending = false }
+        do {
+            let reply = try await aiClient.chat(
+                config: aiConfig,
+                question: q,
+                history: history,
+                records: workbook?.records ?? []
+            )
+            aiMessages.append(AIChatMessage(role: "assistant", content: reply))
+        } catch {
+            aiMessages.append(AIChatMessage(role: "assistant", content: "出错了：\(error.localizedDescription)"))
+        }
+    }
+
+    func clearAIChat() {
+        aiMessages.removeAll()
     }
 
     func syncFromTencentDocs(silentOnError: Bool = false) async {

@@ -1,9 +1,13 @@
 import SwiftUI
+import PhotosUI
+import UIKit
 import ScheduleCore
 
 struct QuickAddTabView: View {
     @EnvironmentObject var store: ScheduleStore
     let onOpenCloudSettings: () -> Void
+    let onOpenAIAssistant: () -> Void
+    let onOpenAISettings: () -> Void
 
     private enum Field: Int, CaseIterable, Hashable {
         case rawInput
@@ -27,6 +31,12 @@ struct QuickAddTabView: View {
     @State private var balanceText: String = ""
     @State private var totalText: String = ""
     @State private var isApplyingParse: Bool = false
+    @State private var isAIParsing: Bool = false
+    @State private var isAIImageParsing: Bool = false
+    @State private var selectedPhotoItem: PhotosPickerItem? = nil
+    @State private var pickedPreviewImage: UIImage? = nil
+    @State private var aiBatchDrafts: [ParsedBookingDraft] = []
+    @State private var isBatchWriting: Bool = false
 
     private var sheetOptions: [String] {
         let existing = store.workbook?.sheetNames ?? []
@@ -43,6 +53,11 @@ struct QuickAddTabView: View {
 
                         // 2. 模糊自然语言输入卡片
                         fuzzyInputCard
+
+                        // 2.2 AI 批量拆单结果卡片
+                        if aiBatchDrafts.count > 1 {
+                            aiBatchCard
+                        }
 
                         // 2.5 撞档提醒横幅
                         if !conflictWarningText.isEmpty {
@@ -82,6 +97,11 @@ struct QuickAddTabView: View {
             }
             .navigationTitle("模糊快录")
             .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button(action: onOpenAIAssistant) {
+                        Label("AI 助手", systemImage: "sparkles")
+                    }
+                }
                 ToolbarItemGroup(placement: .keyboard) {
                     Button {
                         moveFocus(by: -1)
@@ -185,6 +205,120 @@ struct QuickAddTabView: View {
             Text("支持日期（1/2、3月15日）、时间（12:00、下午2点半）、定金/尾款/总额、手机号、摄影师/化妆师及备注。")
                 .font(.caption2)
                 .foregroundColor(.secondary)
+
+            HStack(spacing: 10) {
+                Button {
+                    runAITextParse()
+                } label: {
+                    HStack(spacing: 6) {
+                        if isAIParsing {
+                            ProgressView().scaleEffect(0.75)
+                        } else {
+                            Image(systemName: "sparkles")
+                        }
+                        Text(isAIParsing ? "AI 解析中..." : "AI 深度解析")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(Color.accentColor)
+                    .foregroundColor(Color(.systemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .disabled(isAIParsing || isAIImageParsing)
+
+                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                    HStack(spacing: 6) {
+                        if isAIImageParsing {
+                            ProgressView().scaleEffect(0.75)
+                        } else {
+                            Image(systemName: "photo.on.rectangle.angled")
+                        }
+                        Text(isAIImageParsing ? "识图中..." : "识别聊天截图")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(Color(.tertiarySystemGroupedBackground))
+                    .foregroundColor(.primary)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .disabled(isAIParsing || isAIImageParsing)
+                .onChange(of: selectedPhotoItem) { newItem in
+                    guard let item = newItem else { return }
+                    runAIImageParse(item: item)
+                }
+            }
+
+            if let img = pickedPreviewImage {
+                HStack(spacing: 10) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("已载入聊天记录截图")
+                            .font(.caption.weight(.semibold))
+                        Text("转账记录已默认归入定金，可核对下方结果")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Button("清除") {
+                        pickedPreviewImage = nil
+                        selectedPhotoItem = nil
+                    }
+                    .font(.caption)
+                }
+                .padding(8)
+                .background(Color(.tertiarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var aiBatchCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("AI 批量识别到 \(aiBatchDrafts.count) 条订单")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Button(isBatchWriting ? "写入中..." : "全部写入") {
+                    runBatchWrite()
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.borderedProminent)
+                .disabled(isBatchWriting)
+
+                Button("取消") {
+                    aiBatchDrafts.removeAll()
+                }
+                .font(.caption)
+            }
+
+            ForEach(Array(aiBatchDrafts.enumerated()), id: \.offset) { idx, item in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(idx + 1). \(item.customerName.isEmpty ? "未填姓名" : item.customerName) · \(item.targetSheetName) \(item.appointmentDay) \(item.appointmentTime)")
+                            .font(.caption.weight(.semibold))
+                        Text("定¥\(formatOptionalNumber(item.deposit)) 尾¥\(formatOptionalNumber(item.balance)) 总¥\(formatOptionalNumber(item.totalAmount)) · 摄:\(item.photographer.isEmpty ? "-" : item.photographer) 妆:\(item.makeupArtist.isEmpty ? "-" : item.makeupArtist)")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Button("微调") {
+                        applyAIDraft(item)
+                        store.showToast("已填入下方表单")
+                    }
+                    .font(.caption)
+                    .buttonStyle(.bordered)
+                }
+                .padding(.vertical, 4)
+            }
         }
         .padding(14)
         .background(Color(.secondarySystemGroupedBackground))
@@ -469,6 +603,105 @@ struct QuickAddTabView: View {
             result.targetSheetName = sheetOptions.first ?? "1月"
         }
         return result
+    }
+
+    private func applyAIDraft(_ parsed: ParsedBookingDraft) {
+        isApplyingParse = true
+        defer { isApplyingParse = false }
+        var next = parsed
+        if next.targetSheetName.isEmpty {
+            next.targetSheetName = sheetOptions.first ?? "1月"
+        }
+        draft = next
+        depositText = formatOptionalNumber(next.deposit)
+        balanceText = formatOptionalNumber(next.balance)
+        totalText = formatOptionalNumber(next.totalAmount)
+    }
+
+    private func runAITextParse() {
+        let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            store.showToast("请先输入或粘贴聊天记录")
+            return
+        }
+        guard store.aiConfig.isConfigured else {
+            onOpenAISettings()
+            return
+        }
+        focusedField = nil
+        isAIParsing = true
+        Task {
+            defer { isAIParsing = false }
+            do {
+                let items = try await store.aiParseText(trimmed)
+                if let first = items.first {
+                    applyAIDraft(first)
+                    aiBatchDrafts = items.count > 1 ? items : []
+                    store.showToast(items.count > 1 ? "AI 拆出 \(items.count) 单，可批量写入" : "AI 已精准填充")
+                } else {
+                    store.showToast("未识别出有效订单")
+                }
+            } catch {
+                store.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func runAIImageParse(item: PhotosPickerItem) {
+        guard store.aiConfig.isConfigured else {
+            selectedPhotoItem = nil
+            onOpenAISettings()
+            return
+        }
+        focusedField = nil
+        isAIImageParsing = true
+        Task {
+            defer {
+                isAIImageParsing = false
+                selectedPhotoItem = nil
+            }
+            do {
+                guard let rawData = try await item.loadTransferable(type: Data.self),
+                      let uiImage = UIImage(data: rawData) else {
+                    store.errorMessage = "无法读取所选图片"
+                    return
+                }
+                pickedPreviewImage = uiImage
+                let jpegData = uiImage.jpegData(compressionQuality: 0.72) ?? rawData
+                let dataURL = "data:image/jpeg;base64,\(jpegData.base64EncodedString())"
+                let items = try await store.aiParseImageDataURL(dataURL)
+                if let first = items.first {
+                    applyAIDraft(first)
+                    aiBatchDrafts = items.count > 1 ? items : []
+                    store.showToast(items.count > 1 ? "识图拆出 \(items.count) 单，可批量写入" : "聊天截图已识别填充")
+                } else {
+                    store.showToast("未从截图中识别到预约信息")
+                }
+            } catch {
+                store.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func runBatchWrite() {
+        let items = aiBatchDrafts
+        guard !items.isEmpty else { return }
+        isBatchWriting = true
+        Task {
+            defer { isBatchWriting = false }
+            var okCount = 0
+            for item in items {
+                if store.tencentConfig.isConfigured {
+                    let ok = await store.submitBookingToTencentDocs(item)
+                    if ok { okCount += 1 }
+                } else {
+                    store.appendBookingLocally(item)
+                    okCount += 1
+                }
+            }
+            aiBatchDrafts.removeAll()
+            store.showToast("已批量写入 \(okCount) 条订单")
+        }
     }
 
     private func resetDraft() {

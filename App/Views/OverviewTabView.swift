@@ -6,6 +6,8 @@ struct OverviewTabView: View {
     let onImportTap: () -> Void
     let onRecentTap: () -> Void
     let onCloudSettingsTap: () -> Void
+    let onAIAssistantTap: () -> Void
+    let onAISettingsTap: () -> Void
 
     @State private var hideEmptyMonths = false
     @AppStorage("app_theme_mode") private var themeModeRaw: String = AppThemeMode.system.rawValue
@@ -180,6 +182,9 @@ struct OverviewTabView: View {
                         Button(action: onCloudSettingsTap) {
                             Label("腾讯文档设置 / 绑定", systemImage: "icloud")
                         }
+                        Button(action: onAISettingsTap) {
+                            Label("AI 大模型设置", systemImage: "sparkles")
+                        }
                         if store.tencentConfig.isConfigured {
                             Button {
                                 Task { await store.syncFromTencentDocs(silentOnError: false) }
@@ -202,7 +207,10 @@ struct OverviewTabView: View {
                         Label("数据源", systemImage: "icloud.and.arrow.down")
                     }
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button(action: onAIAssistantTap) {
+                        Label("AI 助手", systemImage: "sparkles")
+                    }
                     Button {
                         if let wb = store.workbook {
                             let text = store.formatter.annualOverviewReport(workbook: wb)

@@ -1,7 +1,7 @@
 import Foundation
 
 /// 模糊自然语言解析出的待录入订单草稿
-public struct ParsedBookingDraft: Equatable {
+public struct ParsedBookingDraft: Equatable, Sendable {
     public var monthNumber: Int?          // 1..12，如 1/2 -> 1
     public var targetSheetName: String    // 如 "1月"
     public var customerName: String       // 客人姓名，如 "x先生"
