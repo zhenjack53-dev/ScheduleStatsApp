@@ -1,0 +1,600 @@
+<view class="container">
+  <!-- 1. 加载中 -->
+  <view wx:if="{{loading}}" class="center-box">
+    <image class="logo-lg" src="/images/logo.png" mode="aspectFill" />
+    <text class="sub">正在验证微信身份与权限...</text>
+  </view>
+
+  <!-- 2. 游客 / 待审核 / 已禁用 锁屏拦截页 -->
+  <view wx:elif="{{user.role === 'guest' || user.role === 'pending' || user.role === 'disabled'}}" class="center-box">
+    <image class="logo-lg" src="/images/logo.png" mode="aspectFill" />
+    <text class="title-lg">橙月 · 内部档期系统</text>
+
+    <view wx:if="{{user.role === 'disabled'}}" class="card lock-card">
+      <text class="lock-title">账号已被暂停访问</text>
+      <text class="sub">如需恢复权限，请联系主账号管理员。</text>
+    </view>
+
+    <view wx:elif="{{user.role === 'pending'}}" class="card lock-card">
+      <text class="lock-title">已提交申请，等待管理员审批</text>
+      <text class="sub">工作人员姓名：{{user.name}}</text>
+      <text class="sub">管理员通过后，点击下方按钮即可进入。</text>
+      <button class="btn-primary mt20" bindtap="initSession">刷新权限状态</button>
+    </view>
+
+    <view wx:else class="card lock-card">
+      <text class="lock-title">游客无法查看内部档期</text>
+      <text class="sub">请选择你的职位并填写工作人员姓名，提交给管理员审批。</text>
+      <view class="seg-row mt20">
+        <view wx:for="{{jobOptions}}" wx:key="*this" class="seg-btn {{applyJobTitle === item ? 'active' : ''}}" data-job="{{item}}" bindtap="selectApplyJob">{{item}}</view>
+      </view>
+      <input class="input-box mt12" placeholder="手动输入工作人员姓名（如：阿哲 / 小美）" value="{{applyName}}" bindinput="onApplyNameInput" />
+      <button class="btn-primary mt20" bindtap="submitAccessRequest">申请开通权限</button>
+    </view>
+  </view>
+
+  <!-- 3. 已授权主界面 -->
+  <block wx:else>
+    <scroll-view scroll-y class="main-scroll">
+      <!-- 顶部身份与同步状态栏 -->
+      <view class="top-strip">
+        <view class="brand-row">
+          <image class="logo-sm" src="/images/logo.png" mode="aspectFill" />
+          <view>
+            <view class="brand-name">{{fileName}}</view>
+            <view class="sub-xs">{{user.name}} · {{roleLabel}}</view>
+          </view>
+        </view>
+        <view class="top-btns">
+          <button wx:if="{{isAdmin || aiAvailableForMe}}" class="btn-mini ai-btn" bindtap="openAiModal">AI 助手</button>
+          <button class="btn-mini" bindtap="syncCloudDocs" loading="{{syncing}}">同步</button>
+          <button wx:if="{{isAdmin && tab === 'overview'}}" class="btn-mini" bindtap="copyOverviewReport">复制报告</button>
+        </view>
+      </view>
+
+      <!-- ===== TAB: 总览（仅管理员可见） ===== -->
+      <view wx:if="{{isAdmin && tab === 'overview'}}" class="page-pad">
+        <!-- 当日认领确认情况提示条 -->
+        <view class="card claim-banner" data-tab="admin" bindtap="switchTab">
+          <view class="row-between">
+            <text class="bold">今日认领确认情况</text>
+            <text class="pill {{todayClaimStats.pendingTotal > 0 ? 'warn' : 'paid'}}">
+              {{todayClaimStats.pendingTotal > 0 ? todayClaimStats.pendingTotal + ' 条待确认 ›' : '已全部处理 ›'}}
+            </text>
+          </view>
+          <view class="claim-stat-row mt12">
+            <view class="claim-stat-col"><text class="sub-xs">今日上报</text><text class="bold">{{todayClaimStats.todaySubmitted}}</text></view>
+            <view class="claim-stat-col"><text class="sub-xs">今日已确认</text><text class="bold green">{{todayClaimStats.todayApproved}}</text></view>
+            <view class="claim-stat-col"><text class="sub-xs">今日已驳回</text><text class="bold">{{todayClaimStats.todayRejected}}</text></view>
+            <view class="claim-stat-col"><text class="sub-xs">累计待处理</text><text class="bold red">{{todayClaimStats.pendingTotal}}</text></view>
+          </view>
+        </view>
+
+        <view class="kpi-grid">
+          <view class="kpi-card">
+            <text class="sub-xs">全年总单数</text>
+            <text class="kpi-val">{{totalSummary.orderCount}} 单</text>
+          </view>
+          <view class="kpi-card">
+            <text class="sub-xs">全年总额合计</text>
+            <text class="kpi-val green">¥{{totalSummary.revenueText}}</text>
+          </view>
+          <view class="kpi-card">
+            <text class="sub-xs">定金合计</text>
+            <text class="kpi-val">¥{{totalSummary.depositText}}</text>
+          </view>
+          <view class="kpi-card">
+            <text class="sub-xs">尾款合计</text>
+            <text class="kpi-val orange">¥{{totalSummary.balanceText}}</text>
+          </view>
+        </view>
+
+        <view wx:if="{{anomalyCount > 0}}" class="card alert-banner" data-tab="anomaly" bindtap="switchTab">
+          <text class="bold">⚠️ {{anomalyCount}} 条异常 / 未结清尾款订单</text>
+          <text class="sub-xs">点击查看并处理 ›</text>
+        </view>
+
+        <view class="card">
+          <view class="sec-title">各月统计（点击月份查明细）</view>
+          <view wx:for="{{monthlyStats}}" wx:key="sheetName" class="list-row" data-sheet="{{item.sheetName}}" bindtap="jumpMonthFilter">
+            <view>
+              <view class="row-head">
+                <text class="bold">{{item.sheetName}}</text>
+                <text class="pill">{{item.orderCount}}单</text>
+                <text wx:if="{{item.anomalyCount > 0}}" class="pill warn">{{item.anomalyCount}}异常</text>
+              </view>
+              <text class="sub-xs">定 ¥{{item.depositText}} · 尾 ¥{{item.balanceText}}</text>
+            </view>
+            <view class="right">
+              <text class="bold">¥{{item.revenueText}}</text>
+              <text class="sub-xs">明细 ›</text>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- ===== TAB: 模糊快录（仅 admin / editor 可见） ===== -->
+      <view wx:elif="{{canEdit && tab === 'quick'}}" class="page-pad">
+        <view class="card">
+          <view class="row-between">
+            <view class="sec-title" style="margin-bottom:0">模糊一句话快录（实时识别）</view>
+            <button class="btn-mini" bindtap="pasteAndParseQuick">粘贴并识别</button>
+          </view>
+          <textarea class="textarea-box mt12" maxlength="-1" placeholder="例如：x先生 1/2 12:00 定金100 尾款299" value="{{quickRaw}}" bindinput="onQuickRawInput" />
+          <scroll-view scroll-x class="chips-row">
+            <view class="chip" data-text="x先生 1/2 12:00 定金100 尾款299" bindtap="useQuickExample">试：x先生 1/2 12:00 定金100 尾款299</view>
+            <view class="chip" data-text="林小姐 3月15日 下午2点半 婚纱套系 定金2000 尾款3999 摄影阿哲 化妆小美" bindtap="useQuickExample">试：林小姐 3月15日...</view>
+          </scroll-view>
+          <view wx:if="{{isAdmin || aiAvailableForMe}}" class="top-btns mt12" style="justify-content:space-between;">
+            <button class="btn-primary" style="flex:1;" loading="{{aiParsing}}" disabled="{{aiParsing || aiImageParsing}}" bindtap="aiParseQuickBooking">
+              {{aiParsing ? '解析文本中...' : 'AI 深度解析文本'}}
+            </button>
+            <button class="btn-outline" style="width:240rpx;margin-left:14rpx;" loading="{{aiImageParsing}}" disabled="{{aiParsing || aiImageParsing}}" bindtap="aiParseQuickImage">
+              {{aiImageParsing ? '识图中...' : '📷 识别聊天截图'}}
+            </button>
+          </view>
+          <view wx:if="{{quickImagePreview}}" class="img-preview-row mt12">
+            <image class="img-preview-thumb" src="{{quickImagePreview}}" mode="aspectFill" bindtap="previewQuickImage" />
+            <view style="flex:1;min-width:0;">
+              <view class="bold" style="font-size:24rpx;">已载入聊天记录截图</view>
+              <view class="sub-xs">点击缩略图可放大核对原图</view>
+            </view>
+            <button class="btn-mini" bindtap="clearQuickImage">清除</button>
+          </view>
+        </view>
+
+        <view wx:if="{{aiBatchItems.length > 1}}" class="card">
+          <view class="row-between">
+            <text class="bold">AI 识别到 {{aiBatchItems.length}} 条订单</text>
+            <view class="top-btns">
+              <button class="btn-mini ai-btn" bindtap="batchWriteAiItems">全部写入</button>
+              <button class="btn-mini" bindtap="clearAiBatchItems">取消</button>
+            </view>
+          </view>
+          <view wx:for="{{aiBatchItems}}" wx:key="index" class="list-row" style="margin-top:12rpx;">
+            <view style="flex:1;min-width:0;">
+              <view class="bold">{{index + 1}}. {{item.customerName || '未填姓名'}} · {{item.targetSheetName}} {{item.appointmentDay}} {{item.appointmentTime}}</view>
+              <view class="sub-xs">定¥{{item.deposit || 0}} 尾¥{{item.balance || 0}} 总¥{{item.totalAmount || 0}} · 摄:{{item.photographer || '-'}} 妆:{{item.makeupArtist || '-'}}</view>
+            </view>
+            <button class="btn-mini" data-index="{{index}}" bindtap="fillAiBatchItem">微调</button>
+          </view>
+        </view>
+
+        <view wx:if="{{quickConflictWarning}}" class="card alert-banner">
+          <text class="bold orange">⚠️ 撞档提醒：{{quickConflictWarning}}</text>
+        </view>
+
+        <view class="card">
+          <view class="sec-title">识别结果（修改定金/尾款自动算总额）</view>
+          <picker mode="selector" range="{{sheetNames}}" value="{{quickSheetIndex}}" bindchange="onQuickSheetChange">
+            <view class="form-row">
+              <text class="form-lbl">写入月份工作表</text>
+              <text class="bold">{{quick.targetSheetName}} ▾</text>
+            </view>
+          </picker>
+          <view class="form-row"><text class="form-lbl">客人姓名</text><input class="form-inp" value="{{quick.customerName}}" data-field="customerName" bindinput="onQuickFieldInput" placeholder="如 x先生" /></view>
+          <view class="form-row"><text class="form-lbl">联系方式</text><input class="form-inp" value="{{quick.contact}}" data-field="contact" bindinput="onQuickFieldInput" placeholder="手机号/微信号" /></view>
+          <view class="form-row"><text class="form-lbl">预约日期</text><input class="form-inp" value="{{quick.appointmentDay}}" data-field="appointmentDay" bindinput="onQuickFieldInput" placeholder="如 2日" /></view>
+          <view class="form-row"><text class="form-lbl">预约时间</text><input class="form-inp" value="{{quick.appointmentTime}}" data-field="appointmentTime" bindinput="onQuickFieldInput" placeholder="如 12:00" /></view>
+          <view class="form-row"><text class="form-lbl">定金 (¥)</text><input class="form-inp" type="digit" value="{{quick.deposit}}" data-field="deposit" bindinput="onQuickFieldInput" placeholder="0" /></view>
+          <view class="form-row"><text class="form-lbl">尾款 (¥)</text><input class="form-inp" type="digit" value="{{quick.balance}}" data-field="balance" bindinput="onQuickFieldInput" placeholder="0" /></view>
+          <view class="form-row"><text class="form-lbl">总额 (¥)</text><input class="form-inp" type="digit" value="{{quick.totalAmount}}" data-field="totalAmount" bindinput="onQuickFieldInput" placeholder="自动=定金+尾款" /></view>
+          <view class="form-row"><text class="form-lbl">摄影师</text><input class="form-inp" value="{{quick.photographer}}" data-field="photographer" bindinput="onQuickFieldInput" placeholder="点下方快捷选择或手输" /></view>
+          <scroll-view wx:if="{{quickPhotoOptions.length}}" scroll-x class="chips-row">
+            <view wx:for="{{quickPhotoOptions}}" wx:key="*this" class="chip" data-field="photographer" data-name="{{item}}" bindtap="toggleQuickStaffTag">+ {{item}}</view>
+          </scroll-view>
+          <view class="form-row"><text class="form-lbl">化妆师</text><input class="form-inp" value="{{quick.makeupArtist}}" data-field="makeupArtist" bindinput="onQuickFieldInput" placeholder="点下方快捷选择或手输" /></view>
+          <scroll-view wx:if="{{quickMakeupOptions.length}}" scroll-x class="chips-row">
+            <view wx:for="{{quickMakeupOptions}}" wx:key="*this" class="chip" data-field="makeupArtist" data-name="{{item}}" bindtap="toggleQuickStaffTag">+ {{item}}</view>
+          </scroll-view>
+          <view class="form-row"><text class="form-lbl">备注</text><input class="form-inp" maxlength="-1" value="{{quick.preRemark}}" data-field="preRemark" bindinput="onQuickFieldInput" placeholder="套餐/拍摄说明" /></view>
+          <view class="form-row">
+            <text class="form-lbl">尾款状态</text>
+            <button class="btn-role {{quick.balanceStatus === '已结清' ? 'paid' : 'unpaid'}}" bindtap="toggleQuickBalanceStatus">{{quick.balanceStatus}}（切换）</button>
+          </view>
+        </view>
+
+        <button class="btn-primary" loading="{{writing}}" disabled="{{writing}}" bindtap="submitQuickBooking">
+          一键写入腾讯文档（{{quick.targetSheetName}}）
+        </button>
+      </view>
+
+      <!-- ===== TAB: 人员统计（仅管理员可见） ===== -->
+      <view wx:elif="{{isAdmin && tab === 'staff'}}" class="page-pad">
+        <view class="seg-row">
+          <view class="seg-btn {{staffRole === 'photographer' ? 'active' : ''}}" data-role="photographer" bindtap="setStaffRole">摄影师</view>
+          <view class="seg-btn {{staffRole === 'makeupArtist' ? 'active' : ''}}" data-role="makeupArtist" bindtap="setStaffRole">化妆师</view>
+        </view>
+        <scroll-view scroll-x class="chips-row">
+          <view class="chip {{staffMonth === '' ? 'active' : ''}}" data-month="" bindtap="setStaffMonth">全年</view>
+          <view wx:for="{{sheetNames}}" wx:key="*this" class="chip {{staffMonth === item ? 'active' : ''}}" data-month="{{item}}" bindtap="setStaffMonth">{{item}}</view>
+        </scroll-view>
+        <view class="card">
+          <view wx:if="{{!staffList.length}}" class="sub">当前范围内暂无接单记录</view>
+          <view wx:for="{{staffList}}" wx:key="name" class="staff-row" data-name="{{item.name}}" data-unassigned="{{item.isUnassigned}}" bindtap="jumpStaffCustomers">
+            <view class="row-between">
+              <text class="bold">{{index + 1}}. {{item.name}}</text>
+              <text class="bold">{{item.orderCount}} 单 ›</text>
+            </view>
+            <view class="bar-bg"><view class="bar-fg" style="width: {{item.barPercent}}%;" /></view>
+            <view class="row-between sub-xs">
+              <text>定 ¥{{item.depositText}} · 尾 ¥{{item.balanceText}}</text>
+              <text class="bold">总额 ¥{{item.revenueText}}</text>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- ===== TAB: 筛选 / 档期认领页（默认系统当天按时间排序 + 月份Tag + 日历筛选 + 客人姓名手输 + 员工列表筛选） ===== -->
+      <view wx:elif="{{tab === 'filter'}}" class="page-pad">
+        <!-- 1. 保留月份 Tag 切换条 -->
+        <scroll-view scroll-x class="chips-row">
+          <view wx:for="{{filterSheetOptions}}" wx:key="*this" class="chip {{filterSheetIndex === index ? 'active' : ''}}" data-index="{{index}}" bindtap="selectFilterMonthChip">{{item}}</view>
+        </scroll-view>
+
+        <!-- 2. 日历日期筛选栏（保留「不限日期」与「今天」） -->
+        <view class="card cal-card">
+          <view class="row-between">
+            <view class="row-head" bindtap="toggleCalendar">
+              <text class="bold">📅 {{filterDateLabel}}</text>
+              <text class="sub-xs">{{calendarExpanded ? '收起日历 ▴' : '选日期 ▾'}}</text>
+            </view>
+            <view class="mini-ops">
+              <button class="btn-tiny {{filterDay === 0 ? 'active' : ''}}" bindtap="selectAnyDate">不限日期</button>
+              <button class="btn-tiny" bindtap="selectTodayDate">今天</button>
+            </view>
+          </view>
+
+          <!-- 可展开的 7 列日历网格（有客人的日期下方带圆点） -->
+          <view wx:if="{{calendarExpanded}}" class="cal-grid-wrap mt12">
+            <view class="cal-weekdays">
+              <text>日</text><text>一</text><text>二</text><text>三</text><text>四</text><text>五</text><text>六</text>
+            </view>
+            <view class="cal-grid">
+              <view wx:for="{{calendarCells}}" wx:key="key" class="cal-cell {{item.empty ? 'empty' : ''}} {{item.isSelected ? 'selected' : ''}} {{item.isToday ? 'today' : ''}}" data-day="{{item.day}}" bindtap="selectCalendarDay">
+                <text wx:if="{{!item.empty}}" class="cal-num">{{item.day}}</text>
+                <view wx:if="{{!item.empty && item.hasBooking}}" class="cal-dot" />
+              </view>
+            </view>
+          </view>
+        </view>
+
+        <!-- 3. 客人姓名手动输入筛选 + 复制当日排班 -->
+        <view class="search-bar-row">
+          <input class="search-inp" placeholder="输入客人姓名筛选..." value="{{filterCustomerName}}" bindinput="onFilterCustomerInput" />
+          <button class="btn-mini" bindtap="copyScheduleList">复制排班</button>
+          <button class="btn-mini" bindtap="resetFilters">不限</button>
+        </view>
+
+        <!-- 4. 员工列表筛选（自动包含已登录注册的摄影师/化妆师） -->
+        <scroll-view scroll-x class="chips-row">
+          <view wx:for="{{filterStaffChips}}" wx:key="key" class="chip {{filterStaffType === item.type && filterStaffName === item.name ? 'active' : ''}}" data-type="{{item.type}}" data-name="{{item.name}}" bindtap="selectStaffChip">{{item.label}}</view>
+        </scroll-view>
+
+        <!-- 匹配金额总和：仅管理员可见！非管理员绝不展示总和 -->
+        <view wx:if="{{isAdmin}}" class="card sum-bar">
+          <view class="sum-col"><text class="sub-xs">匹配</text><text class="bold">{{filteredSummary.orderCount}}单</text></view>
+          <view class="sum-col"><text class="sub-xs">定金</text><text class="bold">¥{{filteredSummary.depositText}}</text></view>
+          <view class="sum-col"><text class="sub-xs">尾款</text><text class="bold">¥{{filteredSummary.balanceText}}</text></view>
+          <view class="sum-col"><text class="sub-xs">总额</text><text class="bold green">¥{{filteredSummary.revenueText}}</text></view>
+        </view>
+        <view wx:else class="sub-xs hint-line">按预约时间先后排列；点卡片展开详情，服务完点「认领」上报管理员。</view>
+
+        <!-- 紧凑 2 行防乱订单卡片列表 -->
+        <view class="card compact-list mt12">
+          <view wx:if="{{!filteredList.length}}" class="sub empty-pad">没有符合条件的客人记录</view>
+          <view wx:for="{{filteredList}}" wx:key="id" class="compact-card" data-id="{{item.id}}" bindtap="toggleExpandRecord">
+            <!-- 第 1 行：日期 + 姓名 + 状态/金额 -->
+            <view class="row-between">
+              <view class="row-head">
+                <text class="date-tag">{{item.sheetName}}{{item.appointmentDay}} {{item.appointmentTime}}</text>
+                <text class="guest-name">{{item.customerName || '(未填)'}}</text>
+              </view>
+              <view class="row-head">
+                <text class="pill {{item.isBalancePaid ? 'paid' : 'warn'}}">{{item.balanceStatus}}</text>
+                <text wx:if="{{isAdmin}}" class="price-txt">¥{{item.totalText}}</text>
+              </view>
+            </view>
+
+            <!-- 第 2 行：人员信息 + 紧凑操作按钮 -->
+            <view class="row-between mt8">
+              <view class="sub-xs staff-meta">
+                <text>摄:{{item.photographer || '待定'}}</text>
+                <text class="dot">·</text>
+                <text>妆:{{item.makeupArtist || '待定'}}</text>
+              </view>
+              <view class="mini-ops" catchtap="noop">
+                <button wx:if="{{!isAdmin}}" class="btn-tiny active" data-id="{{item.id}}" bindtap="onClaimOrderTap">认领</button>
+                <button wx:if="{{canEdit}}" class="btn-tiny" data-id="{{item.id}}" bindtap="toggleRecordBalanceStatus">{{item.isBalancePaid ? '改未结' : '标结清'}}</button>
+                <button wx:if="{{isAdmin}}" class="btn-tiny active" data-id="{{item.id}}" bindtap="openEditModal">编辑</button>
+              </view>
+            </view>
+
+            <!-- 展开详情区（点击卡片才显示，客人多也不乱） -->
+            <view wx:if="{{expandedId === item.id}}" class="expand-box mt12">
+              <view wx:if="{{item.contact}}" class="row-between" catchtap="onContactTap" data-contact="{{item.contact}}">
+                <text class="sub-xs">联系方式：{{item.contact}}</text>
+                <text class="pill">拨打 / 复制</text>
+              </view>
+              <view wx:if="{{isAdmin}}" class="sub-xs">金额明细：定金 ¥{{item.depositText}} · 尾款 ¥{{item.balanceText}} · 总额 ¥{{item.totalText}}</view>
+              <view wx:if="{{item.combinedRemarks}}" class="sub-xs">备注：{{item.combinedRemarks}}</view>
+              <view wx:if="{{isAdmin && item.anomalies.length}}" class="tag-row mt6">
+                <text wx:for="{{item.anomalies}}" wx:key="*this" wx:for-item="a" class="pill warn">{{a}}</text>
+              </view>
+              <view class="sub-xs">位置：{{item.sheetName}} 第 {{item.rowNumber}} 行</view>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- ===== TAB: 异常提醒（仅管理员可见） ===== -->
+      <view wx:elif="{{isAdmin && tab === 'anomaly'}}" class="page-pad">
+        <scroll-view scroll-x class="chips-row">
+          <view wx:for="{{anomalyTypes}}" wx:key="*this" class="chip {{selectedAnomalyType === item ? 'active' : ''}}" data-type="{{item}}" bindtap="setAnomalyType">{{item}}</view>
+        </scroll-view>
+        <view class="card compact-list">
+          <view wx:if="{{!anomalyList.length}}" class="sub empty-pad">当前没有异常订单</view>
+          <view wx:for="{{anomalyList}}" wx:key="id" class="compact-card" data-id="{{item.id}}" bindtap="toggleExpandRecord">
+            <view class="row-between">
+              <view class="row-head">
+                <text class="date-tag">{{item.sheetName}}{{item.appointmentDay}}</text>
+                <text class="guest-name">{{item.customerName || '(未填)'}}</text>
+              </view>
+              <text class="price-txt">¥{{item.totalText}}</text>
+            </view>
+            <view class="row-between mt8">
+              <view class="tag-row">
+                <text wx:for="{{item.anomalies}}" wx:key="*this" wx:for-item="a" class="pill warn">{{a}}</text>
+              </view>
+              <view class="mini-ops" catchtap="noop">
+                <button class="btn-tiny" data-id="{{item.id}}" bindtap="toggleRecordBalanceStatus">{{item.isBalancePaid ? '改未结' : '标结清'}}</button>
+                <button class="btn-tiny active" data-id="{{item.id}}" bindtap="openEditModal">编辑</button>
+              </view>
+            </view>
+            <view wx:if="{{expandedId === item.id}}" class="expand-box mt12">
+              <view class="sub-xs">定 ¥{{item.depositText}} · 尾 ¥{{item.balanceText}} · 摄:{{item.photographer || '无'}} · 妆:{{item.makeupArtist || '无'}}</view>
+              <view wx:if="{{item.combinedRemarks}}" class="sub-xs">备注：{{item.combinedRemarks}}</view>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- ===== TAB: 员工「我的」页（非管理员查看自己已服务客人与认领进度，不展示全店总和） ===== -->
+      <view wx:elif="{{!isAdmin && tab === 'mine'}}" class="page-pad">
+        <view class="card">
+          <view class="row-between">
+            <view class="sec-title" style="margin-bottom:0">我提交的认领上报（{{myClaims.length}}）</view>
+            <button class="btn-mini" bindtap="loadMyClaims">刷新</button>
+          </view>
+          <view wx:if="{{!myClaims.length}}" class="sub mt12">暂无认领记录，去「档期」页找到服务完的客人点「认领」即可上报。</view>
+          <view wx:for="{{myClaims}}" wx:key="_id" class="list-row">
+            <view>
+              <view class="row-head">
+                <text class="date-tag">{{item.sheetName}}{{item.appointmentDay}}</text>
+                <text class="bold">{{item.customerName || '(未填)'}}</text>
+              </view>
+              <text class="sub-xs">认领角色：{{item.roleText}} · {{item.timeText}}</text>
+            </view>
+            <text class="pill {{item.status === 'approved' ? 'paid' : (item.status === 'rejected' ? 'warn' : '')}}">{{item.statusText}}</text>
+          </view>
+        </view>
+
+        <view class="card compact-list">
+          <view class="sec-title" style="padding: 16rpx 20rpx 0;">我名下已确认服务的客人（{{myServiceRecords.length}}）</view>
+          <view wx:if="{{!myServiceRecords.length}}" class="sub empty-pad">当前表里还没有匹配到「{{user.name}}」的服务记录</view>
+          <view wx:for="{{myServiceRecords}}" wx:key="id" class="compact-card">
+            <view class="row-between">
+              <view class="row-head">
+                <text class="date-tag">{{item.sheetName}}{{item.appointmentDay}} {{item.appointmentTime}}</text>
+                <text class="guest-name">{{item.customerName || '(未填)'}}</text>
+              </view>
+              <text class="pill {{item.isBalancePaid ? 'paid' : 'warn'}}">{{item.balanceStatus}}</text>
+            </view>
+            <view class="sub-xs mt6">摄:{{item.photographer || '-'}} · 妆:{{item.makeupArtist || '-'}} {{item.combinedRemarks ? '· ' + item.combinedRemarks : ''}}</view>
+          </view>
+        </view>
+      </view>
+
+      <!-- ===== TAB: 主账号管理后台（仅 admin 可见） ===== -->
+      <view wx:elif="{{isAdmin && tab === 'admin'}}" class="page-pad">
+        <!-- 1. 当日确认情况 & 认领审批 -->
+        <view class="card">
+          <view class="row-between">
+            <view class="sec-title" style="margin-bottom:0">1. 员工认领确认（当日情况）</view>
+            <view class="mini-ops">
+              <button wx:if="{{todayClaimStats.pendingTotal > 0}}" class="btn-tiny active" bindtap="approveAllPendingClaims">一键全部确认</button>
+              <button class="btn-mini" bindtap="loadAdminData">刷新</button>
+            </view>
+          </view>
+          <view class="claim-stat-row mt12">
+            <view class="claim-stat-col"><text class="sub-xs">今日上报</text><text class="bold">{{todayClaimStats.todaySubmitted}}</text></view>
+            <view class="claim-stat-col"><text class="sub-xs">今日已确认</text><text class="bold green">{{todayClaimStats.todayApproved}}</text></view>
+            <view class="claim-stat-col"><text class="sub-xs">今日已驳回</text><text class="bold">{{todayClaimStats.todayRejected}}</text></view>
+            <view class="claim-stat-col"><text class="sub-xs">待确认</text><text class="bold red">{{todayClaimStats.pendingTotal}}</text></view>
+          </view>
+
+          <view wx:if="{{!adminClaims.length}}" class="sub mt12">暂无员工认领上报</view>
+          <view wx:for="{{adminClaims}}" wx:key="_id" class="claim-item">
+            <view class="row-between">
+              <view class="row-head">
+                <text class="date-tag">{{item.sheetName}}{{item.appointmentDay}}</text>
+                <text class="bold">{{item.customerName || '(未填)'}}</text>
+              </view>
+              <text class="pill {{item.status === 'approved' ? 'paid' : (item.status === 'pending' ? 'warn' : '')}}">{{item.statusText}}</text>
+            </view>
+            <view class="sub-xs mt6">{{item.staffName}} 申请认领为【{{item.roleText}}】 · {{item.timeText}}</view>
+            <view wx:if="{{item.status === 'pending'}}" class="order-actions mt12">
+              <button class="btn-role" data-id="{{item._id}}" data-approve="false" bindtap="reviewClaim">驳回</button>
+              <button class="btn-role active" data-id="{{item._id}}" data-approve="true" bindtap="reviewClaim">确认并写入表格</button>
+            </view>
+          </view>
+        </view>
+
+        <!-- 2. 成员权限与工作人员姓名编辑 -->
+        <view class="card">
+          <view class="sec-title">2. 成员权限与工作人员姓名（{{adminUsers.length}}人）</view>
+          <view wx:for="{{adminUsers}}" wx:key="_id" class="user-item">
+            <view class="row-between">
+              <view class="name-edit-row">
+                <input class="name-inp" value="{{item.draftName}}" data-index="{{index}}" bindinput="onUserNameDraftInput" placeholder="工作人员姓名" />
+                <button class="btn-tiny" data-index="{{index}}" bindtap="saveUserName">保存姓名</button>
+              </view>
+              <text class="pill {{item.role === 'pending' ? 'warn' : ''}}">{{item.roleLabel}}</text>
+            </view>
+            <view class="user-picker-row mt12">
+              <picker mode="selector" range="{{jobOptions}}" value="{{item.jobIndex}}" data-id="{{item._id}}" bindchange="onUserJobPickerChange" style="flex:1;">
+                <view class="picker-tab">
+                  <text class="sub-xs">职位</text>
+                  <text class="bold">{{item.jobTitle || '未设置'}} ▾</text>
+                </view>
+              </picker>
+              <view wx:if="{{item.isSelf}}" class="picker-tab locked" style="flex:1;">
+                <text class="sub-xs">权限</text>
+                <text class="bold">管理员（当前）</text>
+              </view>
+              <picker wx:else mode="selector" range="{{item.roleLabels}}" value="{{item.roleIndex}}" data-id="{{item._id}}" data-isadmin="{{item.role === 'admin'}}" bindchange="onUserRolePickerChange" style="flex:1;">
+                <view class="picker-tab">
+                  <text class="sub-xs">权限</text>
+                  <text class="bold">{{item.roleLabel}} ▾</text>
+                </view>
+              </picker>
+            </view>
+          </view>
+        </view>
+
+        <!-- 3. 主账号腾讯文档 API 配置（默认折叠不占屏） -->
+        <view class="card">
+          <view class="row-between" bindtap="toggleAdminConfigBox">
+            <view class="sec-title" style="margin-bottom:0">3. 腾讯文档 API 绑定配置</view>
+            <text class="sub-xs">{{showAdminConfig ? '收起 ▴' : '展开修改 ▾'}}</text>
+          </view>
+          <view wx:if="{{showAdminConfig}}" class="mt12">
+            <view class="form-row"><text class="form-lbl">表格名称</text><input class="form-inp" maxlength="-1" value="{{adminConfig.displayTitle}}" data-field="displayTitle" bindinput="onAdminCfgInput" placeholder="如 2027档期" /></view>
+            <view class="form-row"><text class="form-lbl">表格链接</text><input class="form-inp" maxlength="-1" value="{{adminConfig.documentInput}}" data-field="documentInput" bindinput="onAdminCfgInput" placeholder="https://docs.qq.com/sheet/..." /></view>
+            <view class="form-row"><text class="form-lbl">Client-Id</text><input class="form-inp" maxlength="-1" value="{{adminConfig.clientId}}" data-field="clientId" bindinput="onAdminCfgInput" /></view>
+            <view class="form-row"><text class="form-lbl">Client-Secret</text><input class="form-inp" maxlength="-1" password value="{{adminConfig.clientSecret}}" data-field="clientSecret" bindinput="onAdminCfgInput" placeholder="选填，用于自动续期" /></view>
+            <view class="form-row"><text class="form-lbl">Open-Id</text><input class="form-inp" maxlength="-1" value="{{adminConfig.openId}}" data-field="openId" bindinput="onAdminCfgInput" /></view>
+            <view class="form-row"><text class="form-lbl">Access-Token</text><input class="form-inp" maxlength="-1" password value="{{adminConfig.accessToken}}" data-field="accessToken" bindinput="onAdminCfgInput" /></view>
+            <view class="form-row"><text class="form-lbl">Refresh-Token</text><input class="form-inp" maxlength="-1" password value="{{adminConfig.refreshToken}}" data-field="refreshToken" bindinput="onAdminCfgInput" placeholder="选填，1年自动续期" /></view>
+            <button class="btn-primary mt20" bindtap="saveAdminConfig">保存并同步腾讯文档</button>
+          </view>
+        </view>
+
+        <!-- 4. AI 大模型配置（直连模式，绕开云函数 3 秒限制） -->
+        <view class="card">
+          <view class="row-between" bindtap="toggleAdminAiBox">
+            <view class="sec-title" style="margin-bottom:0">4. AI 大模型配置（AI 快录 & 档期助理）</view>
+            <text class="sub-xs">{{showAdminAiConfig ? '收起 ▴' : '展开配置 ▾'}}</text>
+          </view>
+          <view wx:if="{{showAdminAiConfig}}" class="mt12">
+            <scroll-view scroll-x class="chips-row">
+              <view class="chip {{adminAiConfig.provider === 'deepseek' ? 'active' : ''}}" data-preset="deepseek" bindtap="selectAiPreset">DeepSeek（推荐）</view>
+              <view class="chip {{adminAiConfig.provider === 'zhipu' ? 'active' : ''}}" data-preset="zhipu" bindtap="selectAiPreset">智谱（免费）</view>
+              <view class="chip {{adminAiConfig.provider === 'qwen' ? 'active' : ''}}" data-preset="qwen" bindtap="selectAiPreset">通义千问</view>
+              <view class="chip {{adminAiConfig.provider === 'moonshot' ? 'active' : ''}}" data-preset="moonshot" bindtap="selectAiPreset">Kimi</view>
+              <view class="chip {{adminAiConfig.provider === 'custom' ? 'active' : ''}}" data-preset="custom" bindtap="selectAiPreset">自定义</view>
+            </scroll-view>
+            <view class="form-row"><text class="form-lbl">API 地址</text><input class="form-inp" maxlength="-1" value="{{adminAiConfig.baseUrl}}" data-field="baseUrl" bindinput="onAdminAiInput" placeholder="https://api.deepseek.com/v1" /></view>
+            <view class="form-row"><text class="form-lbl">模型名称</text><input class="form-inp" maxlength="-1" value="{{adminAiConfig.model}}" data-field="model" bindinput="onAdminAiInput" placeholder="deepseek-chat" /></view>
+            <view class="form-row"><text class="form-lbl">API Key</text><input class="form-inp" maxlength="-1" value="{{adminAiConfig.apiKey}}" data-field="apiKey" bindinput="onAdminAiInput" placeholder="粘贴完整 API Key" /></view>
+            <view class="form-row">
+              <text class="form-lbl">对员工开放 AI</text>
+              <switch checked="{{adminAiConfig.allowStaff}}" bindchange="onAdminAiAllowStaffChange" color="#111111" />
+            </view>
+            <view class="sub-xs" style="margin-top:8rpx;">提示：需在微信公众平台「开发管理 → 服务器域名 → request合法域名」添加该模型官网域名。</view>
+            <view class="top-btns mt20" style="justify-content:space-between;">
+              <button class="btn-primary" style="flex:1;" bindtap="saveAdminAiConfig">保存 AI 配置</button>
+              <button class="btn-outline" style="width:200rpx;margin-left:16rpx;" bindtap="testAdminAiConfig">测试连接</button>
+            </view>
+          </view>
+        </view>
+      </view>
+    </scroll-view>
+
+    <!-- 管理员编辑订单弹窗 -->
+    <view wx:if="{{editingRecord}}" class="modal-mask" catchtap="closeEditModal">
+      <view class="modal-sheet" catchtap="noop">
+        <view class="row-between modal-head">
+          <text class="bold">编辑订单（{{editingRecord.sheetName}} 第{{editingRecord.rowNumber}}行）</text>
+          <button class="btn-mini" bindtap="closeEditModal">关闭</button>
+        </view>
+        <scroll-view scroll-y class="modal-body">
+          <picker mode="selector" range="{{sheetNames}}" value="{{editSheetIndex}}" bindchange="onEditSheetChange">
+            <view class="form-row"><text class="form-lbl">所属月份(改期)</text><text class="bold">{{editingRecord.targetSheetName}} ▾</text></view>
+          </picker>
+          <view class="form-row"><text class="form-lbl">客人姓名</text><input class="form-inp" maxlength="-1" value="{{editingRecord.customerName}}" data-field="customerName" bindinput="onEditFieldInput" /></view>
+          <view class="form-row"><text class="form-lbl">联系方式</text><input class="form-inp" maxlength="-1" value="{{editingRecord.contact}}" data-field="contact" bindinput="onEditFieldInput" /></view>
+          <view class="form-row"><text class="form-lbl">预约日期</text><input class="form-inp" maxlength="-1" value="{{editingRecord.appointmentDay}}" data-field="appointmentDay" bindinput="onEditFieldInput" /></view>
+          <view class="form-row"><text class="form-lbl">预约时间</text><input class="form-inp" maxlength="-1" value="{{editingRecord.appointmentTime}}" data-field="appointmentTime" bindinput="onEditFieldInput" /></view>
+          <view class="form-row"><text class="form-lbl">定金 (¥)</text><input class="form-inp" type="digit" value="{{editingRecord.deposit}}" data-field="deposit" bindinput="onEditFieldInput" /></view>
+          <view class="form-row"><text class="form-lbl">尾款 (¥)</text><input class="form-inp" type="digit" value="{{editingRecord.balance}}" data-field="balance" bindinput="onEditFieldInput" /></view>
+          <view class="form-row"><text class="form-lbl">总额 (¥)</text><input class="form-inp" type="digit" value="{{editingRecord.totalAmount}}" data-field="totalAmount" bindinput="onEditFieldInput" /></view>
+          <view class="form-row"><text class="form-lbl">化妆师</text><input class="form-inp" maxlength="-1" value="{{editingRecord.makeupArtist}}" data-field="makeupArtist" bindinput="onEditFieldInput" placeholder="多人用 / 分隔" /></view>
+          <view class="form-row"><text class="form-lbl">摄影师</text><input class="form-inp" maxlength="-1" value="{{editingRecord.photographer}}" data-field="photographer" bindinput="onEditFieldInput" placeholder="多人用 / 分隔" /></view>
+          <view class="form-row"><text class="form-lbl">备注（前）</text><input class="form-inp" maxlength="-1" value="{{editingRecord.preRemark}}" data-field="preRemark" bindinput="onEditFieldInput" /></view>
+          <view class="form-row"><text class="form-lbl">备注（后）</text><input class="form-inp" maxlength="-1" value="{{editingRecord.postRemark}}" data-field="postRemark" bindinput="onEditFieldInput" /></view>
+          <view class="form-row">
+            <text class="form-lbl">尾款状态</text>
+            <button class="btn-role {{editingRecord.balanceStatus === '已结清' ? 'paid' : 'unpaid'}}" bindtap="toggleEditBalanceStatus">{{editingRecord.balanceStatus}}（切换）</button>
+          </view>
+        </scroll-view>
+        <button class="btn-primary mt12" loading="{{savingEdit}}" disabled="{{savingEdit}}" bindtap="saveEditedRecord">保存并同步到腾讯文档</button>
+        <button class="btn-outline mt12" style="color:var(--red);" disabled="{{savingEdit}}" bindtap="confirmCancelOrder">退单 / 移除该行</button>
+      </view>
+    </view>
+
+    <!-- AI 档期助理弹窗 -->
+    <view wx:if="{{aiModalOpen}}" class="modal-mask" catchtap="closeAiModal">
+      <view class="modal-sheet ai-sheet" catchtap="noop">
+        <view class="row-between modal-head">
+          <text class="bold">橙月 AI 档期助理</text>
+          <view class="top-btns">
+            <button wx:if="{{aiMessages.length}}" class="btn-mini" bindtap="clearAiChat">清空</button>
+            <button class="btn-mini" bindtap="closeAiModal">关闭</button>
+          </view>
+        </view>
+        <view wx:if="{{!hasAiConfig}}" class="card alert-banner" style="margin:12rpx 0;">
+          <text class="sub-xs">{{isAdmin ? '请先在「管理 → AI 大模型配置」中填入 API Key。' : '管理员暂未配置 AI 大模型。'}}</text>
+        </view>
+        <scroll-view scroll-x class="chips-row" style="margin:8rpx 0;">
+          <view wx:for="{{aiQuickPrompts}}" wx:key="*this" class="chip" data-prompt="{{item}}" bindtap="tapAiQuickPrompt">{{item}}</view>
+        </scroll-view>
+        <scroll-view scroll-y class="ai-chat-list">
+          <view wx:if="{{!aiMessages.length}}" class="sub-xs" style="text-align:center;padding:40rpx 12rpx;">直接提问排班、空档、尾款或让 AI 帮你写发给客人的微信话术</view>
+          <view wx:for="{{aiMessages}}" wx:key="index" class="ai-msg {{item.role}}">
+            <text user-select>{{item.content}}</text>
+            <view wx:if="{{item.role === 'assistant'}}" style="text-align:right;margin-top:8rpx;">
+              <button class="btn-mini" data-index="{{index}}" bindtap="copyAiReply">复制</button>
+            </view>
+          </view>
+          <view wx:if="{{aiSending}}" class="ai-msg assistant"><text>思考中...</text></view>
+        </scroll-view>
+        <view class="ai-input-row">
+          <input class="form-inp ai-inp" maxlength="-1" value="{{aiInput}}" bindinput="onAiInput" confirm-type="send" bindconfirm="sendAiChat" placeholder="例如：这周六谁有空？" />
+          <button class="btn-mini ai-btn" disabled="{{aiSending}}" bindtap="sendAiChat">发送</button>
+        </view>
+      </view>
+    </view>
+
+    <!-- 底部导航栏：管理员看全部，非管理员绝不展示统计总和页 -->
+    <view class="tabbar">
+      <block wx:if="{{isAdmin}}">
+        <view class="tab-item {{tab === 'overview' ? 'active' : ''}}" data-tab="overview" bindtap="switchTab">总览</view>
+        <view class="tab-item {{tab === 'quick' ? 'active' : ''}}" data-tab="quick" bindtap="switchTab">快录</view>
+        <view class="tab-item {{tab === 'staff' ? 'active' : ''}}" data-tab="staff" bindtap="switchTab">人员</view>
+        <view class="tab-item {{tab === 'filter' ? 'active' : ''}}" data-tab="filter" bindtap="switchTab">筛选</view>
+        <view class="tab-item {{tab === 'anomaly' ? 'active' : ''}}" data-tab="anomaly" bindtap="switchTab">
+          异常<text wx:if="{{anomalyCount > 0}}" class="badge">{{anomalyCount}}</text>
+        </view>
+        <view class="tab-item {{tab === 'admin' ? 'active' : ''}}" data-tab="admin" bindtap="switchTab">
+          管理<text wx:if="{{todayClaimStats.pendingTotal > 0}}" class="badge">{{todayClaimStats.pendingTotal}}</text>
+        </view>
+      </block>
+      <block wx:else>
+        <view class="tab-item {{tab === 'filter' ? 'active' : ''}}" data-tab="filter" bindtap="switchTab">档期认领</view>
+        <view wx:if="{{canEdit}}" class="tab-item {{tab === 'quick' ? 'active' : ''}}" data-tab="quick" bindtap="switchTab">快录</view>
+        <view class="tab-item {{tab === 'mine' ? 'active' : ''}}" data-tab="mine" bindtap="switchTab">我的</view>
+      </block>
+    </view>
+  </block>
+</view>

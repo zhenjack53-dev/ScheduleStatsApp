@@ -97,8 +97,12 @@ public struct BookingRecord: Identifiable, Hashable, Codable {
     public static func splitStaffNames(_ raw: String) -> [String] {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        let separators = CharacterSet(charactersIn: "/、+,，&｜| \t\n")
-        return trimmed
+        let normalized = trimmed
+            .replacingOccurrences(of: "和", with: "/")
+            .replacingOccurrences(of: "与", with: "/")
+            .replacingOccurrences(of: "跟", with: "/")
+        let separators = CharacterSet(charactersIn: "/／\\、+＋,，;；&｜|· \t\n")
+        return normalized
             .components(separatedBy: separators)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }

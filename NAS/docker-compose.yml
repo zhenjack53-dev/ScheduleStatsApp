@@ -1,0 +1,17 @@
+services:
+  orangemoon:
+    image: node:20-alpine
+    container_name: orangemoon-schedule
+    restart: unless-stopped
+    working_dir: /app
+    command: ["node", "/app/server.js"]
+    ports:
+      - "8788:8788"
+    environment:
+      - TZ=Asia/Shanghai
+      - PORT=8788
+      - DATA_DIR=/app/data
+    volumes:
+      - ./server.js:/app/server.js:ro
+      - ./public:/app/public:ro
+      - ./data:/app/data

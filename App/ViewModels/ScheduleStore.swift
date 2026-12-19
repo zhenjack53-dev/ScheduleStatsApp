@@ -456,7 +456,13 @@ final class ScheduleStore: ObservableObject {
     }
 
     var filteredSummary: FinancialSummary {
-        analyzer.summarize(filteredRecords)
+        if let pg = filterCriteria.selectedPhotographer, !pg.isEmpty {
+            return analyzer.summarize(filteredRecords, staffName: pg, role: .photographer)
+        }
+        if let mk = filterCriteria.selectedMakeupArtist, !mk.isEmpty {
+            return analyzer.summarize(filteredRecords, staffName: mk, role: .makeupArtist)
+        }
+        return analyzer.summarize(filteredRecords)
     }
 
     var knownPhotographers: [String] {

@@ -72,6 +72,42 @@ public final class ScheduleAnalyzer {
         )
     }
 
+    public func summarize(_ records: [BookingRecord], staffName: String?, role: StaffRole?) -> FinancialSummary {
+        guard let name = staffName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty,
+              name != "__UNASSIGNED__" else {
+            return summarize(records)
+        }
+        var deposit = 0.0
+        var balance = 0.0
+        var revenue = 0.0
+        for r in records {
+            let names: [String]
+            switch role {
+            case .photographer:
+                names = r.photographerList
+            case .makeupArtist:
+                names = r.makeupArtistList
+            case nil:
+                let pg = r.photographerList
+                names = pg.contains(name) ? pg : r.makeupArtistList
+            }
+            guard !names.isEmpty else { continue }
+            let count = names.filter { $0 == name }.count
+            guard count > 0 else { continue }
+            let share = Double(count) / Double(names.count)
+            deposit += r.deposit * share
+            balance += r.balance * share
+            revenue += r.effectiveTotal * share
+        }
+        return FinancialSummary(
+            orderCount: records.count,
+            totalDeposit: deposit,
+            totalBalance: balance,
+            totalRevenue: revenue
+        )
+    }
+
     /// 按月份统计（保留原表中的所有工作表顺序）
     public func monthlyStats(for workbook: ScheduleWorkbook) -> [MonthStat] {
         let grouped = Dictionary(grouping: workbook.records, by: \.sheetName)
